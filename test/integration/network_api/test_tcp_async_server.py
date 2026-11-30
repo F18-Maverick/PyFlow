@@ -273,6 +273,8 @@ def lifecycle_servers(request, tmp_path):
     def make(name):
         server = _new_server(port, is_asynic_clients_io=request.param, is_print_log=False)
         isolate_instance_files(server, tmp_path, name)
+        server.sent_messages_log_file = str(tmp_path / f"{name}_sent_messages_log.json")
+        server.sent_events_log_file = str(tmp_path / f"{name}_sent_events_log.json")
         return server
 
     return make("old"), make("replacement")
@@ -280,7 +282,7 @@ def lifecycle_servers(request, tmp_path):
 
 @contextlib.contextmanager
 def _start_call(server, release=None):
-    """Use ordinary callers; always release a parked call, even on assertion failure."""
+    """Run startup on an ordinary caller and release it even on assertion failure."""
     with ThreadPoolExecutor(max_workers=2) as callers:
         start = callers.submit(server.start_TCP_Server)
         try:
@@ -300,7 +302,8 @@ def _assert_replacement_serves(server):
             assert response in _read_until(peer, response)
 
 
-def _assert_stayed_stopped(server):
+def _assert_stayed_stopped(server, start, expected):
+    assert start.result(timeout=10) is expected
     assert not server.running
     assert server.clients == {}
     # No transfer was made. Deletion must report absence, not a busy instance.
@@ -329,25 +332,67 @@ def test_stop_after_listen_before_publication(lifecycle_servers, monkeypatch):
             assert listener.fileno() == -1 and not start.done()
             _assert_replacement_serves(replacement)
             release.set()
-            assert start.result(timeout=10) is False
-            _assert_stayed_stopped(old)
+            _assert_stayed_stopped(old, start, False)
+
+
+def test_stopped_server_cannot_publish_a_late_running_state(lifecycle_servers, monkeypatch):
+    old, _ = lifecycle_servers
+    publishing, release = threading.Event(), threading.Event()
+    order = []
+    assign = TCP_Server_Base.__setattr__
+    handoff = old.client_lock
+
+    class ObservedHandoff:
+        def __enter__(self):
+            if not handoff.acquire(blocking=False):
+                if publishing.is_set():
+                    release.set()  # stop actually contends with the publisher
+                handoff.acquire()
+
+        def __exit__(self, *exc):
+            handoff.release()
+
+    def observe_store(server, field, value):
+        publish = server is old and field == "running" and value is True
+        if publish:
+            publishing.set()
+            release.wait()
+        assign(server, field, value)
+        if publish and old.running:
+            order.append("published")
+
+    monkeypatch.setattr(old, "client_lock", ObservedHandoff())
+    monkeypatch.setattr(TCP_Server_Base, "__setattr__", observe_store)
+    with _start_call(old, release) as (start, callers):
+        # Park at the actual store. If stop doesn't contend on the handoff,
+        # it can finish before we release the writer, as on the pre-A1 server.
+        assert publishing.wait(timeout=10)
+        callers.submit(old.stop).result(timeout=10)
+        order.append("stop returned")
+        release.set()
+        start.result(timeout=10)
+        assert order[-1] == "stop returned", order
+        assert not old.running
 
 
 def test_stop_retires_accepted_socket_before_reader_registration(lifecycle_servers, monkeypatch):
     old, replacement = lifecycle_servers
     accepted = Queue()
-    release, returned = threading.Event(), threading.Event()
-    handle_client = old.handle_client
+    release, returned, admitted = threading.Event(), threading.Event(), threading.Event()
+    register = old._register_client
 
     def park_reader(sock, addr):
         accepted.put(sock)
         release.wait()
         try:
-            handle_client(sock, addr)
+            result = register(sock, addr)
+            if old.clients.get(addr, {}).get("socket") is sock:
+                admitted.set()  # observe the table before reader cleanup can remove the row
+            return result
         finally:
             returned.set()
 
-    monkeypatch.setattr(old, "handle_client", park_reader)
+    monkeypatch.setattr(old, "_register_client", park_reader)
     with _start_call(old, release) as (start, callers):
         assert server_ready(old)
         with socket.create_connection((old.host, old.port), timeout=10) as peer:
@@ -359,8 +404,8 @@ def test_stop_retires_accepted_socket_before_reader_registration(lifecycle_serve
             _assert_replacement_serves(replacement)
             release.set()
             assert returned.wait(timeout=10)
-            assert start.result(timeout=10) is None
-            _assert_stayed_stopped(old)
+            assert not admitted.is_set(), "the late reader registered the retired socket"
+            _assert_stayed_stopped(old, start, None)
 
 
 def test_stop_after_publication_releases_live_connections(lifecycle_servers, monkeypatch):
@@ -387,8 +432,7 @@ def test_stop_after_publication_releases_live_connections(lifecycle_servers, mon
             assert peer.recv(1) == b""
             _assert_replacement_serves(replacement)
             release.set()
-            assert start.result(timeout=10) is None
-            _assert_stayed_stopped(old)
+            _assert_stayed_stopped(old, start, None)
 
 
 def test_thread_mode_still_refuses_clients_beyond_max_clients(threaded_server):
