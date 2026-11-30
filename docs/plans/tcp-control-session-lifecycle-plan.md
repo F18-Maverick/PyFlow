@@ -78,3 +78,25 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 | B4 | `integration/network_api/test_side_channel_records.py` | 两份 TCP API 的临时连接章节、`Port_Allocation/Port_Allocation.rst`、同一变更记录的扩展借还段 |
 
 最终报告拟落 `docs/plans/tcp-control-session-lifecycle-report.md`：按 A-S 至 B-X 列覆盖/部分/未覆盖、实际命令、退出码、无明文泄漏的连接/端口证据。Linux、Windows 实机结果分列；模拟错误或历史 E2 通过不能替代本次 Windows/macOS 验收。不自动创建提交以外的合并、推送或改 CI。本计划的下一道闸门是当前 diff 的独立提交审查，而不是开始写 A1。
+
+## 4. `90567ed` 的拆分审查与补交（待批准，不启动 A2）
+
+`90567ed` 相对父提交 `66929f8` 同时包含 A1 产品、A0/B0 的两条测试和三份需求/计划文档。按“范围偏差”退回拆分；按路径看 diff 能定位审查内容，不能把原提交变成纯产品提交。保留当前分支历史，不 reset、rebase、合并或推送。本节仅是方案，不表示 A1 已放行。
+
+**先还原可独立审查的差异。** 获批后，从 `66929f8` 在独立本地工作树和审查分支重建以下提交；只使用 `90567ed` 已有的内容，不顺手修实现或改变断言：
+
+| 审查单元 | 唯一范围 | 核对依据 |
+|---|---|---|
+| 需求与拆分计划 | `docs/plans/` 下本计划及它引用的 A、B 两张需求卡，取 `90567ed` 版本 | 仅这三份文档；固定 §2 的规格，不包含本补充方案 |
+| A0/B0 已有回归 | 只取 `test/integration/network_api/test_executor_lifecycle.py` 的增量；A0 检查终态重连，B0 检查迟到关闭不删复用登记 | 对照 §0 的 V0；这两条不是 A1 的 A-S 新回归 |
+| A1 产品 | 只取 `PyFlow/network_api/connect_tcp.py` 的差异 | V1、A-S：listener 发布和已 accept 未登记的 socket 均与 `stop()` 交接；终态拒绝为 `False`，正常监听结束仍为 `None` |
+
+逐提交核对文件范围。最后运行 `git diff --exit-code 90567ed <审查分支尖端>`，不加路径过滤；应无输出且退出码为 0。它只证明文件树相同，不代替并发验收，也不需要把这些内容再 cherry-pick 回当前分支。由人审查纯产品提交并确认等价树可作为后续基线；若交付分支的祖先本身也必须全为拆分提交，则保留原分支、另议交付基线，不把混合提交标记为合规。
+
+**放行后补交，测试与文档不混提：**
+
+1. A0/B0 按 §3 分别补 Client API、端口分配说明，只承诺外层重试退出和顺序复用时的一次释放，不提前承诺 A2 的在途取消或 B1 的延迟释放。
+2. A1 测试只改 `test/unit/network_api/test_TCP_server.py` 和 `test/integration/network_api/test_tcp_async_server.py`，按已定 A-S 使用真实 socket 和同步闸门：线程/asyncio 分别覆盖启动前已停、listen 后未发布、已发布、accept 后未登记。验证旧调用仍暂停时新实例能在同址响应、旧连接关闭无问候，放行后无 `running` 复活或残留登记，退栈后 `delete_config()` 不因假运行被拒。对新增的竞态断言对照 A1 父版本与 A1 版本；发现偏差退回产品审查，不放宽断言。
+3. A1 文档独立改 `docs/source/Network_APIs/TCP_Server_APIs.rst`，新增 `docs/source/changes/tcp-control-session-lifecycle.md` 的 Server 段；明示终态拒绝与正常退出不同，保留 E2 报告为历史记录。此步骤不改 Client 在途协商契约。
+
+以上审查和补交完成并获放行后，才进入 A2，随后仍按 §1 的 B1–B4 顺序；最终验收按 §2 分路径、分平台取证。本次计划不改产品、测试、公共接口、线协议、CI 或依赖。
