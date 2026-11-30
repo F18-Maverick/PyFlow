@@ -11,9 +11,17 @@ import os
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
 
 import pytest
-from helpers import free_port, request_transfer_listener, server_ready, wait_until
+from helpers import (
+    free_port,
+    isolate_instance_files,
+    request_transfer_listener,
+    server_ready,
+    wait_until,
+)
 
 from PyFlow.network_api import rsa_crypto
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
@@ -81,18 +89,22 @@ def _raw_connect(port, greeting_lines=2, timeout=10.0):
     return sock, _read_lines(sock, greeting_lines)
 
 
-def _start_server(**kwargs):
-    """Start a server with the shared test settings and return it with its thread."""
+def _new_server(port=None, **kwargs):
     kwargs.setdefault("max_clients", 10)
     kwargs.setdefault("is_asynic_clients_io", False)
     kwargs.setdefault("is_enable_encrypto", False)
-    server = TCP_Server_Base(
+    return TCP_Server_Base(
         host="127.0.0.1",
-        port=free_port(),
+        port=free_port() if port is None else port,
         is_extend_command=True,
         is_input_command_in_console=False,
         **kwargs,
     )
+
+
+def _start_server(**kwargs):
+    """Start a server with the shared test settings and return it with its thread."""
+    server = _new_server(**kwargs)
     thread = threading.Thread(target=server.start_TCP_Server, daemon=True)
     thread.start()
     return server, thread
@@ -252,6 +264,131 @@ def test_stop_ends_the_event_loop(asynic_server):
             return True
 
     assert wait_until(connection_refused, timeout=5), "listener still accepted a connection"
+
+
+@pytest.fixture(params=[False, True], ids=["threads", "asyncio"])
+def lifecycle_servers(request, tmp_path):
+    port = free_port()
+
+    def make(name):
+        server = _new_server(port, is_asynic_clients_io=request.param, is_print_log=False)
+        isolate_instance_files(server, tmp_path, name)
+        return server
+
+    return make("old"), make("replacement")
+
+
+@contextlib.contextmanager
+def _start_call(server, release=None):
+    """Use ordinary callers; always release a parked call, even on assertion failure."""
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        start = callers.submit(server.start_TCP_Server)
+        try:
+            yield start, callers
+        finally:
+            if release is not None:
+                release.set()
+            server.stop()
+
+
+def _assert_replacement_serves(server):
+    with _start_call(server):
+        assert server_ready(server)
+        with socket.create_connection((server.host, server.port), timeout=10) as peer:
+            peer.sendall(b"/clients\n")
+            response = b"online clients (1)"
+            assert response in _read_until(peer, response)
+
+
+def _assert_stayed_stopped(server):
+    assert not server.running
+    assert server.clients == {}
+    # No transfer was made. Deletion must report absence, not a busy instance.
+    assert server.delete_config(os.path.basename(server.file_trans_progress_file)) is False
+
+
+def test_stop_after_listen_before_publication(lifecycle_servers, monkeypatch):
+    old, replacement = lifecycle_servers
+    listening = Queue()
+    release = threading.Event()
+    real_listen = socket.socket.listen
+
+    def park_after_listen(sock, backlog):
+        real_listen(sock, backlog)
+        if sock.getsockname() == (old.host, old.port):
+            listening.put(sock)
+            release.wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(socket.socket, "listen", park_after_listen)
+        with _start_call(old, release) as (start, callers):
+            listener = listening.get(timeout=10)
+            patch.undo()  # only the old listen call stays parked
+            assert not old.running and listener.fileno() >= 0
+            callers.submit(old.stop).result(timeout=10)
+            assert listener.fileno() == -1 and not start.done()
+            _assert_replacement_serves(replacement)
+            release.set()
+            assert start.result(timeout=10) is False
+            _assert_stayed_stopped(old)
+
+
+def test_stop_retires_accepted_socket_before_reader_registration(lifecycle_servers, monkeypatch):
+    old, replacement = lifecycle_servers
+    accepted = Queue()
+    release, returned = threading.Event(), threading.Event()
+    handle_client = old.handle_client
+
+    def park_reader(sock, addr):
+        accepted.put(sock)
+        release.wait()
+        try:
+            handle_client(sock, addr)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(old, "handle_client", park_reader)
+    with _start_call(old, release) as (start, callers):
+        assert server_ready(old)
+        with socket.create_connection((old.host, old.port), timeout=10) as peer:
+            sock = accepted.get(timeout=10)
+            assert sock.getpeername() == peer.getsockname() and old.clients == {}
+            callers.submit(old.stop).result(timeout=10)
+            assert sock.fileno() == -1 and old.server_socket.fileno() == -1
+            assert peer.recv(1) == b""  # closed without greeting the unregistered peer
+            _assert_replacement_serves(replacement)
+            release.set()
+            assert returned.wait(timeout=10)
+            assert start.result(timeout=10) is None
+            _assert_stayed_stopped(old)
+
+
+def test_stop_after_publication_releases_live_connections(lifecycle_servers, monkeypatch):
+    old, replacement = lifecycle_servers
+    unwinding, release = threading.Event(), threading.Event()
+    stop = old.stop
+
+    def park_final_stop():
+        # The external caller uses the original stop; park the startup caller's cleanup.
+        unwinding.set()
+        release.wait()
+        stop()
+
+    monkeypatch.setattr(old, "stop", park_final_stop)
+    with _start_call(old, release) as (start, callers):
+        peer, greeting = _raw_connect(old.port, greeting_lines=3)
+        with peer:
+            assert b"Welcome!" in greeting and old.running
+            control = old.clients[peer.getsockname()]["socket"]
+            listener = old.server_socket
+            callers.submit(stop).result(timeout=10)
+            assert unwinding.wait(timeout=10) and not start.done()
+            assert listener.fileno() == -1 and control.fileno() == -1
+            assert peer.recv(1) == b""
+            _assert_replacement_serves(replacement)
+            release.set()
+            assert start.result(timeout=10) is None
+            _assert_stayed_stopped(old)
 
 
 def test_thread_mode_still_refuses_clients_beyond_max_clients(threaded_server):
