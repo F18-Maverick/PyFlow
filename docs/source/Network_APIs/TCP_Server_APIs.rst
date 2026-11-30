@@ -152,15 +152,12 @@ manually when ready.*
 
 .. code-block:: python
 
-    def start_TCP_Server(self: Self) -> Any:
+    def start_TCP_Server(self: Self) -> bool | None:
         ...
 
-In the `start_TCP_Server` method, we first create a 
-TCP server socket and bind it to the ``self.host`` and 
-``self.port`` which are initialized in the ``__init__`` method. 
-
-*Note: The server socket which is set up in the `start_TCP_Server` 
-method is based on IPv4 form.*
+On an open instance, ``start_TCP_Server()`` creates an IPv4 listener for
+``(self.host, self.port)``. The instance owns that socket before ``bind()``:
+``stop()`` can close it even while startup is still in progress.
 
 Secondly, according to the ``self.is_input_command_in_console`` 
 parameter, we will start a thread to listen to the console 
@@ -168,11 +165,12 @@ input of the server or not.
 
 After that, a main loop to accept clients will be started.
 
-*Note: there is another global variable ``self.running`` 
-which is set to ``True`` after the server socket is 
-successfully created. The ``self.running`` variable is 
-used to control the main loop of the TCP server, and it 
-will be set to ``False`` when the server is shutting down.*
+``running`` becomes ``True`` only after ``listen()`` succeeds and startup wins
+the handoff with ``stop()``. If the instance was already stopped, startup
+returns ``False`` without opening a socket. If shutdown wins before the
+listener is published, startup also returns ``False``. A normal exit from
+the accept loop returns ``None``. An instance whose transfer progress was
+discarded still raises ``RuntimeError`` on startup.
 
 With ``is_asynic_clients_io=True`` the main loop is the asyncio event loop
 instead: it accepts clients in non-blocking mode and schedules one coroutine
@@ -228,10 +226,14 @@ indefinitely. Python does not forcibly terminate handler threads. If a pool work
 calls `stop()` itself, it initiates non-waiting shutdown to avoid joining itself;
 that worker exits after the handler returns.
 
-`start_TCP_Server()` checks the stopped flag after binding and listening, so a stop
-that has already reached that check closes the listener instead of starting the
-accept loop. A narrower concurrent start/stop interleaving is not covered by this
-guarantee; see the E2 acceptance report.
+Both reader modes track accepted connections while they are being handed to
+their readers, before they appear in ``clients``. If shutdown wins this
+handoff, the connection is closed without a greeting or a late registration.
+If registration wins, ``stop()`` closes the registered connection instead.
+
+``stop()`` does not need the ordinary thread calling ``start_TCP_Server()``
+to return before releasing the listener. A **new** instance can serve the
+same address once it is available; the old instance cannot be restarted.
 
 *Note: The ``self.clients`` variable is a dictionary that 
 maps client address tuples to an info dictionary. The 
