@@ -178,6 +178,7 @@ def test_stopped_server_refuses_start_without_reopening_config(asynic, tmp_path,
     )
     log = tmp_path / "messages_log.json"
     server.messages_log_file = str(log)
+    server.file_trans_progress_file = str(tmp_path / "server_file_trans_progress.json")
     server.stop()
     log.write_text("{}", encoding="utf-8")
 
