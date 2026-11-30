@@ -246,12 +246,15 @@ it exits after its handler returns.
 With ``is_auto_reconnect``, replacing a disconnected control session through
 ``_release_client_socket()`` is nonterminal and retains the same custom executor.
 Terminal ``close()`` shuts that executor down; later ``submit_task()`` calls are
-rejected with ``RuntimeError``. If ``close()`` arrives during an in-flight TCP
-connect, `connect` checks the stopped flag when the attempt returns and closes that
-socket instead of publishing an active session; the TCP attempt itself may already
-have occurred. E2 acceptance also observed an auto-reconnect runner already entering
-its next `connect()` open one control connection after terminal ``close()``. This
-terminal reconnect race remains unaccepted; see the E2 acceptance report.
+rejected with ``RuntimeError``. When the connection retry loop sees that the
+client has closed, it returns ``False`` instead of starting another attempt.
+A later explicit ``connect()`` also returns ``False`` without opening a socket
+(discarding transfer progress still makes startup raise ``RuntimeError``).
+
+This check is **between attempts**. A TCP request already issued may reach the
+server. The check does not make the fixed-port fallback, reader startup, or
+encryption-mode negotiation atomic with ``close()``, or add a retry delay.
+Ordinary loss of the connection is not terminal: an open client may reconnect.
 
 .. _tcp-client-handling-information-api:
 
