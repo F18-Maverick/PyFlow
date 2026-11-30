@@ -248,12 +248,16 @@ its range is initialised using the persistent log:
   instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
-Stopping a server removes its range entry. A client records its manual range
-against the control socket that acquired it. Disconnecting or replacing that
-socket releases its entry; a later ``close()`` releases only a reservation the
-same client still owns. If another client has since reused the numeric ID,
-closing the old client does not remove the new client's row. When no entries
-remain, the log file is deleted.
+Stopping a server removes its range entry. Each client remembers **one**
+reservation: the row ID and the control socket current when it recorded that
+row. Disconnecting or replacing the matching socket releases the remembered
+row and clears the reservation. If a second client then reuses the ID, a
+late ``close()`` on the first client leaves the second client's row intact.
+When no entries remain, the log file is deleted.
+
+This is not a history of range announcements. A second numeric announcement
+can overwrite the single reservation; the current socket is not proof that
+it originated a delayed announcement.
 
 Returning one port with ``pfree(port)`` is distinct from releasing the range.
 The client does **not** wait for every borrowed port to come back before
