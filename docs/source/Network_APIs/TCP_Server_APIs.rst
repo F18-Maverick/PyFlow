@@ -150,10 +150,7 @@ If you set ``is_extend_command=True``, the instance will
 not auto-start and you should call ``start_TCP_Server()`` 
 manually when ready.*
 
-.. code-block:: python
-
-    def start_TCP_Server(self: Self) -> bool | None:
-        ...
+See :meth:`~PyFlow.network_api.connect_tcp.TCP_Server_Base.start_TCP_Server`.
 
 On an open instance, ``start_TCP_Server()`` creates an IPv4 listener for
 ``(self.host, self.port)``. The instance owns that socket before ``bind()``:
@@ -166,11 +163,9 @@ input of the server or not.
 After that, a main loop to accept clients will be started.
 
 ``running`` becomes ``True`` only after ``listen()`` succeeds and startup wins
-the handoff with ``stop()``. If the instance was already stopped, startup
-returns ``False`` without opening a socket. If shutdown wins before the
-listener is published, startup also returns ``False``. A normal exit from
-the accept loop returns ``None``. An instance whose transfer progress was
-discarded still raises ``RuntimeError`` on startup.
+the handoff with ``stop()``. A stopped instance refuses startup without opening
+a socket. Losing the handoff before publication is a refusal, not a normal
+exit from the accept loop. Discarded transfer progress still prevents startup.
 
 With ``is_asynic_clients_io=True`` the main loop is the asyncio event loop
 instead: it accepts clients in non-blocking mode and schedules one coroutine
