@@ -247,13 +247,15 @@ With ``is_auto_reconnect``, replacing a disconnected control session through
 ``_release_client_socket()`` is nonterminal and retains the same custom executor.
 Terminal ``close()`` shuts that executor down; later ``submit_task()`` calls are
 rejected with ``RuntimeError``. When the connection retry loop sees that the
-client has closed, it returns ``False`` instead of starting another attempt.
-A later explicit ``connect()`` also returns ``False`` without opening a socket
-(discarding transfer progress still makes startup raise ``RuntimeError``).
+client has closed, it exits instead of starting another attempt. A later
+explicit connection is refused without opening a socket. See
+:meth:`~PyFlow.network_api.connect_tcp.TCP_Client_Base.connect` for its result.
 
-This check is **between attempts**. A TCP request already issued may reach the
-server. The check does not make the fixed-port fallback, reader startup, or
-encryption-mode negotiation atomic with ``close()``, or add a retry delay.
+This check is **between attempts**. A caller that has already passed the
+check can still open a socket and issue a TCP request after ``close()``
+returns. The check neither cancels a request already issued nor makes the
+fixed-port fallback, reader startup, or mode negotiation atomic with shutdown.
+It does not add a retry delay.
 Ordinary loss of the connection is not terminal: an open client may reconnect.
 
 .. _tcp-client-handling-information-api:
