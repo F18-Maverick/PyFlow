@@ -427,7 +427,7 @@ def test_client_waits_once_before_redial(
         dial_target.listen()
     steps = Queue()
     dialer = None
-    connect, wait = socket.socket.connect, threading.Condition.wait
+    connect, wait_for = socket.socket.connect, threading.Condition.wait_for
 
     def observe_dial(sock, address):
         nonlocal dialer
@@ -439,17 +439,17 @@ def test_client_waits_once_before_redial(
             dial_target.listen()  # the next real TCP request could now succeed
             raise
 
-    def observe_wait(condition, timeout=None):
+    def observe_wait_for(condition, predicate, timeout=None):
         if threading.current_thread() is not dialer or timeout is None or client.running:
-            return wait(condition, timeout)
+            return wait_for(condition, predicate, timeout)
         steps.put(("wait", timeout))
-        # On cancellation, make an ordinary expiry distinguishable from notification.
-        woke = wait(condition, timeout if recover else 2 * WAIT)
-        steps.put(("woke", woke))
-        return woke
+        # Keep the cancellation deadline beyond the watchdog so expiry cannot pass as close.
+        stopped = wait_for(condition, predicate, timeout if recover else 2 * WAIT)
+        steps.put(("stopped", stopped))
+        return stopped
 
     monkeypatch.setattr(socket.socket, "connect", observe_dial)
-    monkeypatch.setattr(threading.Condition, "wait", observe_wait)
+    monkeypatch.setattr(threading.Condition, "wait_for", observe_wait_for)
     with _connect_call(client, auto=auto) as (attempt, callers):
         assert steps.get(timeout=WAIT) == "dial"
         if driver == "auto-disconnect":
@@ -458,7 +458,7 @@ def test_client_waits_once_before_redial(
                 assert wait_until(lambda: client._resume_thread is not None)  # admitted session
         assert steps.get(timeout=WAIT) == ("wait", 1)
         if recover:
-            assert steps.get(timeout=WAIT) == ("woke", False)
+            assert steps.get(timeout=WAIT) == ("stopped", False)
             assert steps.get(timeout=WAIT) == "dial"
             with _mode_peer(dial_target) as peer:
                 peer.sendall(b"/crypto_mode 0\n")
@@ -466,7 +466,7 @@ def test_client_waits_once_before_redial(
                 assert peer.getpeername() == client.client_socket.getsockname()
         else:
             callers.submit(client.close).result(timeout=WAIT)
-            assert steps.get(timeout=WAIT) == ("woke", True)
+            assert steps.get(timeout=WAIT) == ("stopped", True)
             assert attempt.result(timeout=WAIT) is (None if auto else False)
         assert steps.empty() and not select.select([dial_target], [], [], 0)[0]
 

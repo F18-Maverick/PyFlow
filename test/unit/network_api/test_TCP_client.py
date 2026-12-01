@@ -164,7 +164,7 @@ def test_close_before_connect_keeps_the_client_closed(isolated_control_files, mo
 def test_connect_retry_sequence(isolated_control_files, monkeypatch, error, wait_server):
     client = _client(is_wait_server=wait_server, is_enable_encrypto=False, is_print_log=False)
     trace = []
-    wait = threading.Condition.wait
+    wait_for = threading.Condition.wait_for
     caller = threading.current_thread()
 
     def dial(sock, address):
@@ -173,18 +173,18 @@ def test_connect_retry_sequence(isolated_control_files, monkeypatch, error, wait
             raise error()
         raise OSError(errno.ENETUNREACH, "end of probe")  # bounded even without backoff
 
-    def timed_wait(condition, timeout=None):
-        if threading.current_thread() is not caller:
-            return wait(condition, timeout)
-        trace.append(("wait", timeout))
-        if timeout != 1:
-            pytest.fail(f"unexpected retry interval: {timeout}")
-        return wait(condition, timeout)
+    def timed_wait_for(condition, predicate, timeout=None):
+        if threading.current_thread() is caller:
+            # Record the requested backoff, not wait() calls for its remaining time.
+            trace.append(("wait", timeout))
+            if timeout != 1:
+                pytest.fail(f"unexpected retry interval: {timeout}")
+        return wait_for(condition, predicate, timeout)
 
     try:
         with monkeypatch.context() as patch:
             patch.setattr(socket.socket, "connect", dial)
-            patch.setattr(threading.Condition, "wait", timed_wait)
+            patch.setattr(threading.Condition, "wait_for", timed_wait_for)
             assert client.connect() is False
         attempt = ("dial", (client.host, client.port))
         assert trace == ([attempt, ("wait", 1), attempt] if wait_server else [attempt])
