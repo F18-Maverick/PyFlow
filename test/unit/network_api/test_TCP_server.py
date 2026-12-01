@@ -170,6 +170,28 @@ def test_stop_before_start_keeps_the_server_stopped():
         socket.create_connection(("127.0.0.1", port), timeout=2)
 
 
+@pytest.mark.parametrize("asynic", [False, True], ids=["threads", "asyncio"])
+def test_stopped_server_refuses_start_without_reopening_config(asynic, tmp_path, monkeypatch):
+    server = TCP_Server_Base(
+        host="127.0.0.1", port=0, is_extend_command=True, is_asynic_clients_io=asynic,
+        is_enable_encrypto=False, is_input_command_in_console=False, is_print_log=False,
+    )
+    log = tmp_path / "messages_log.json"
+    server.messages_log_file = str(log)
+    server.file_trans_progress_file = str(tmp_path / "server_file_trans_progress.json")
+    server.stop()
+    log.write_text("{}", encoding="utf-8")
+
+    def unexpected_socket(*args, **kwargs):
+        pytest.fail("a stopped server tried to open a listener")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(socket, "socket", unexpected_socket)
+        assert server.start_TCP_Server() is False
+    assert not server.running
+    assert server.delete_config(log.name) and not log.exists()
+
+
 def test_free_port_keeps_other_live_instances():
     """Stopping one manual-mode server must leave the other records alone.
 

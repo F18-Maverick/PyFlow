@@ -24,7 +24,7 @@ def test_tcp_client_init():
 import errno  # noqa: E402
 import socket  # noqa: E402
 import threading  # noqa: E402
-import time  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -136,43 +136,60 @@ def test_multiple_file_keeps_the_semaphore_slot_during_the_transfer(monkeypatch)
         release.set()
 
 
-def test_close_before_connect_keeps_the_client_closed():
-    """A ``close()`` that lands while ``connect()`` is in flight must stick.
+@pytest.fixture
+def isolated_control_files(tmp_path, monkeypatch):
+    table = Path(_connect_tcp.__file__).with_name("decode_command_table.json")
+    (tmp_path / table.name).write_bytes(table.read_bytes())
+    monkeypatch.setattr(_connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
 
-    ``connect`` sets ``running`` back to True after the socket is up, which used
-    to revive a client the caller had already closed (its receive thread then
-    kept the connection alive behind the caller's back).
-    """
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(1)
-    port = listener.getsockname()[1]
 
-    def fake_server():
-        try:
-            conn, _addr = listener.accept()
-        except OSError:
-            return
-        try:
-            conn.recv(1024)  # the client's /crypto_mode greeting
-            conn.sendall(b"/crypto_mode 0\n")  # matching mode: negotiation succeeds
-            time.sleep(0.5)
-        except OSError:
-            pass
-        finally:
-            conn.close()
-
-    threading.Thread(target=fake_server, daemon=True).start()
-    client = _client(port=port, is_wait_server=False, is_enable_encrypto=False)
+def test_close_before_connect_keeps_the_client_closed(isolated_control_files, monkeypatch):
+    """A terminal refusal must not even construct the first control socket."""
+    client = _client(is_wait_server=False, is_enable_encrypto=False)
     try:
         client.close()
-        assert client.connect() is False
+        with monkeypatch.context() as patch:
+            patch.setattr(socket, "socket", lambda *args: pytest.fail("terminal client dialed"))
+            assert client.connect() is False
         assert client.running is False
         assert client.client_socket is None
     finally:
         client.close()
-        listener.close()
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionRefusedError, socket.timeout], ids=["refused", "timeout"]
+)
+@pytest.mark.parametrize("wait_server", [False, True], ids=["single-attempt", "retry"])
+def test_connect_retry_sequence(isolated_control_files, monkeypatch, error, wait_server):
+    client = _client(is_wait_server=wait_server, is_enable_encrypto=False, is_print_log=False)
+    trace = []
+    wait_for = threading.Condition.wait_for
+    caller = threading.current_thread()
+
+    def dial(sock, address):
+        trace.append(("dial", address))
+        if len(trace) == 1:
+            raise error()
+        raise OSError(errno.ENETUNREACH, "end of probe")  # bounded even without backoff
+
+    def timed_wait_for(condition, predicate, timeout=None):
+        if threading.current_thread() is caller:
+            # Record the requested backoff, not wait() calls for its remaining time.
+            trace.append(("wait", timeout))
+            if timeout != 1:
+                pytest.fail(f"unexpected retry interval: {timeout}")
+        return wait_for(condition, predicate, timeout)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(socket.socket, "connect", dial)
+            patch.setattr(threading.Condition, "wait_for", timed_wait_for)
+            assert client.connect() is False
+        attempt = ("dial", (client.host, client.port))
+        assert trace == ([attempt, ("wait", 1), attempt] if wait_server else [attempt])
+    finally:
+        client.close()
 
 
 # ---- call_extension_functions ----------------------------------------------

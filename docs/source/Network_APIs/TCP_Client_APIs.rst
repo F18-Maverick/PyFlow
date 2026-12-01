@@ -178,15 +178,11 @@ a ``ValueError`` if ``is_wait_server`` is ``True`` and
     def start_TCP_client(self: Self) -> Any:
         ...
 
-In the `start_TCP_client` method, we first attempt to 
-connect to the server by calling the `connect` method. 
-If the connection fails and ``is_wait_server`` is ``True``, 
-the client will keep retrying; otherwise it will exit.
-
-*Note: The client socket is created in the `connect` method
-(called by `start_TCP_client`), is based on IPv4 and uses the parameters
-``self.host`` and ``self.port`` which are provided when 
-creating the client instance.*
+``start_TCP_client()`` calls
+:meth:`~PyFlow.network_api.connect_tcp.TCP_Client_Base.connect` to establish
+the control connection. Calling ``connect()`` again on an open client replaces
+the previous session: the old socket is retired before the new attempt. This
+also lets the client try its configured local port again on reconnect.
 
 Secondly, according to the ``self.is_input_command_in_console`` 
 parameter, we will either start the interactive input loop 
@@ -197,35 +193,29 @@ After that, if the interactive mode is enabled, the client
 will read user input from the console and send messages 
 to the server until the connection is closed.
 
-*Note: There is a global variable ``self.running`` 
-which is set to ``True`` after the client successfully 
-connects to the server. The ``self.running`` variable is 
-used to control the main receive loop, and it will be 
-set to ``False`` when the client is shutting down.*
+Connection attempts and retries
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The `connect` method will try to establish a TCP connection 
-to the server. If a ``client_port`` is specified, the client 
-will bind to that local port before connecting. The method 
-will handle timeouts and connection refused errors gracefully, 
-especially when ``is_wait_server`` is enabled.
+The first attempt is immediate. If the server refuses the connection or the
+attempt times out, ``is_wait_server=True`` makes ``connect()`` wait one second
+before its next attempt. With ``is_wait_server=False``, ``connect()`` does
+not retry that failure. The outer ``start_TCP_client()`` loop can still retry
+when ``is_auto_reconnect=True``; it uses one interruptible one-second delay,
+not an additional delay on top of an inner retry for the same failure.
+With auto-reconnect off, a connection failure on a still-open instance ends
+the driver with an error; an explicit terminal close ends it quietly.
 
-When the connection is established, a background thread 
-`receive_messages` is started to continuously read data 
-from the server.
+A conflict on a fixed, nonzero **local** control port is different: the client
+makes one immediate fallback to an OS-assigned source port, still dialing the
+same server. A local port of ``None`` or ``0`` is already OS-assigned. A
+remote refusal or an unrelated socket error does not trigger this fallback.
 
-So what can the setup function do if the connection fails?
-
-First, if the connection attempt times out, the client 
-will either wait and retry (if ``is_wait_server`` is ``True``) 
-or exit with an error.
-
-Secondly, if the server is not running (connection refused), 
-the behaviour is the same: retry or exit based on 
-``is_wait_server``.
-
-If any other socket error occurs, the client will print 
-the error message and return ``False``, and the 
-`start_TCP_client` method will call ``sys.exit(1)``.
+A TCP connection at the peer is not yet a successful client startup. The
+client first hands its connected socket to a receive thread and sets
+``running``. That reader must be active to receive the server's encryption-mode
+announcement. A mismatch, EOF before the announcement, or a silent peer that
+reaches the negotiation timeout is a terminal refusal. An ordinary disconnect
+**after** successful negotiation is not terminal and can trigger auto-reconnect.
 
 For shutting down the client, the `close` method is defined as:
 
@@ -234,24 +224,26 @@ For shutting down the client, the `close` method is defined as:
     def close(self: Self) -> None:
         ...
 
-`close()` is terminal for the client instance. It stops listener delivery, shuts down
-and closes the current control socket, retires its transfer resources, and releases
-its manually allocated range. An external caller waits for accepted custom workers
+``close()`` is terminal for the client instance. It stops listener delivery,
+retires either a socket still being connected or the published control session,
+and releases the active session's transfer resources and manual port range.
+An external caller waits for accepted custom workers
 and the receive thread, then flushes the record stores. The wait has no timeout: a
 handler that does not leave a socket wait or otherwise return can keep `close()`
 waiting indefinitely. Python does not forcibly terminate handler threads. A pool
 worker that calls `close()` starts non-waiting shutdown instead of joining itself;
 it exits after its handler returns.
 
-With ``is_auto_reconnect``, replacing a disconnected control session through
-``_release_client_socket()`` is nonterminal and retains the same custom executor.
-Terminal ``close()`` shuts that executor down; later ``submit_task()`` calls are
-rejected with ``RuntimeError``. If ``close()`` arrives during an in-flight TCP
-connect, `connect` checks the stopped flag when the attempt returns and closes that
-socket instead of publishing an active session; the TCP attempt itself may already
-have occurred. E2 acceptance also observed an auto-reconnect runner already entering
-its next `connect()` open one control connection after terminal ``close()``. This
-terminal reconnect race remains unaccepted; see the E2 acceptance report.
+Closing the client wakes a retry delay or mode-negotiation wait; it need not
+join an ordinary application thread that is still inside ``connect()``.
+A TCP request already issued to the OS may still reach the peer. If close
+wins before the socket is published, the client neither adopts that connection
+nor starts a reader for it. If close wins during mode negotiation, it retires
+the reader and the interrupted attempt cannot start key exchange or recovery.
+No later retry or fixed-port fallback opens another socket on that instance.
+
+Nonterminal reconnect keeps the same custom executor. Only terminal close
+shuts it down and rejects later ``submit_task()`` calls.
 
 .. _tcp-client-handling-information-api:
 

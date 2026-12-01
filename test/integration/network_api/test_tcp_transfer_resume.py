@@ -12,10 +12,14 @@ import builtins
 import hashlib
 import json
 import os
+import select
 import shlex
+import shutil
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -91,6 +95,23 @@ def _start_client(tmp_path, server, name="client", recv_dir=None, **kwargs):
         client.file_transfer_dir = str(recv_dir)
     assert client.connect()
     return client
+
+
+def _wait_for_fixed_port_reconnect(server, client, expected_addr, old_client_sock, old_server_sock):
+    """Wait for both endpoints to publish new control sockets at the original address."""
+    def reconnected():
+        sock = client.client_socket
+        if not client.running or sock is old_client_sock:
+            return False
+        addr = _socket_local_endpoint(sock)  # None while unpublished or already closed
+        if addr is None:
+            return False
+        assert addr == expected_addr, f"the client came back from {addr}, expected {expected_addr}"
+        with server.client_lock:
+            peer = server.clients.get(addr, {}).get("socket")
+            return peer is not None and peer is not old_server_sock and peer.fileno() >= 0
+
+    assert wait_until(reconnected, timeout=20), "the replacement control session was not ready"
 
 
 def _track_socket_workers(monkeypatch):
@@ -780,12 +801,7 @@ def test_upload_resumes_after_a_reconnect(tmp_path):
         assert wait_until(lambda: dead_socket.fileno() == -1, timeout=20), (
             "the reconnect did not release the dead session's socket"
         )
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_side)
 
         def got():
             return partial.exists() and partial.stat().st_size == len(payload)
@@ -2908,7 +2924,35 @@ def test_download_resumes_over_the_encrypted_channel(tmp_path, monkeypatch, forw
         _close_socket_workers(server, clients, workers)
 
 
-def test_client_connects_when_its_configured_port_is_taken(tmp_path):
+@pytest.fixture
+def control_client(tmp_path, monkeypatch):
+    # Constructors and sent-record flushes also use paths relative to the module.
+    table = Path(connect_tcp.__file__).with_name("decode_command_table.json")
+    shutil.copyfile(table, tmp_path / table.name)
+    monkeypatch.setattr(connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
+
+    def make(port, client_port=None, *, wait_server=False):
+        client = TCP_Client_Base(
+            host="127.0.0.1", port=port, client_host="127.0.0.1", client_port=client_port,
+            is_extend_command=True, is_input_command_in_console=False,
+            is_enable_encrypto=False, is_wait_server=wait_server,
+        )
+        _isolate(client, tmp_path, "client")
+        return client
+
+    return make
+
+
+def _occupy_loopback_port(holder):
+    if os.name == "nt":
+        # A Windows client sets SO_REUSEADDR; deny even that second bind.
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    return holder.getsockname()
+
+
+def test_client_connects_when_its_configured_port_is_taken(tmp_path, control_client):
     """A configured client port that is held elsewhere does not stop the client.
 
     The port can be stuck after a session ends (TIME_WAIT on Windows), so the
@@ -2917,20 +2961,10 @@ def test_client_connects_when_its_configured_port_is_taken(tmp_path):
     """
     server = _start_server(tmp_path)
     holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    taken = free_port()
-    holder.bind(("127.0.0.1", taken))  # no SO_REUSEADDR: the bind must fail
+    _, taken = _occupy_loopback_port(holder)
     client = None
     try:
-        client = TCP_Client_Base(
-            host="127.0.0.1",
-            port=server.port,
-            client_host="127.0.0.1",
-            client_port=taken,
-            is_extend_command=True,
-            is_input_command_in_console=False,
-            is_enable_encrypto=False,
-        )
-        _isolate(client, tmp_path, "client")
+        client = control_client(server.port, taken, wait_server=True)
         assert client.connect(), "the client did not connect around the taken port"
         assert client.client_socket.getsockname()[1] != taken, (
             "the client reported the port it could not bind"
@@ -2945,22 +2979,64 @@ def test_client_connects_when_its_configured_port_is_taken(tmp_path):
         server.stop()
 
 
+def test_close_after_occupied_bind_prevents_os_port_fallback(control_client, monkeypatch):
+    """Stop between the kernel's rejection of the fixed port and a second dial."""
+    failed_bind = threading.Event()
+    release = threading.Event()
+    candidates, dials = [], []
+    with socket.socket() as holder, socket.socket() as listener:
+        fixed = _occupy_loopback_port(holder)
+        listener.bind(("127.0.0.1", 0))  # reserve the target until it comes online
+        client = control_client(listener.getsockname()[1], fixed[1])
+
+        class ObservedSocket(socket.socket):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                candidates.append(self)
+
+            def bind(self, address):
+                try:
+                    return super().bind(address)
+                except OSError:
+                    if address == fixed:
+                        failed_bind.set()
+                        assert release.wait(15), "occupied bind was never released"
+                    raise
+
+            def connect(self, address):
+                dials.append(address)
+                return super().connect(address)
+
+        monkeypatch.setattr(socket, "socket", ObservedSocket)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as callers:
+                pending = callers.submit(client.connect)
+                try:
+                    assert failed_bind.wait(5), "the kernel did not reject the fixed port"
+                    callers.submit(client.close).result(timeout=5)
+                    assert not pending.done(), "close waited out the held caller"
+                    assert candidates[0].fileno() == -1
+                    listener.listen()
+                finally:
+                    release.set()
+                assert pending.result(timeout=5) is False
+
+            # Even a fallback immediately closed before publication queues an accept.
+            assert not select.select([listener], [], [], 0)[0], "late TCP request at the peer"
+            assert len(candidates) == 1 and not dials, "a fallback was attempted after close"
+            assert not client.running and client.client_socket is None
+            assert client.receive_thread is None and not client._control_sockets
+        finally:
+            client.close()
+
+
 @pytest.mark.parametrize("operation", ["bind", "connect"])
 def test_client_falls_back_when_fixed_port_returns_wsaeacces(
-    tmp_path, monkeypatch, operation
+    tmp_path, monkeypatch, operation, control_client
 ):
     server = _start_server(tmp_path)
     client_port = free_port()
-    client = TCP_Client_Base(
-        host="127.0.0.1",
-        port=server.port,
-        client_host="127.0.0.1",
-        client_port=client_port,
-        is_extend_command=True,
-        is_input_command_in_console=False,
-        is_enable_encrypto=False,
-    )
-    _isolate(client, tmp_path, "client")
+    client = control_client(server.port, client_port, wait_server=True)
     address = (
         ("127.0.0.1", client_port)
         if operation == "bind"
@@ -2969,9 +3045,35 @@ def test_client_falls_back_when_fixed_port_returns_wsaeacces(
     injected = inject_wsaeacces_once(
         monkeypatch, operation=operation, address=address
     )
+    # Only check the interval after the injected conflict and before the next
+    # connect. The successful fallback must still run real mode negotiation.
+    caller, wait, sleep = threading.current_thread(), threading.Condition.wait, time.sleep
+
+    def before_fallback():
+        return (threading.current_thread() is caller and injected["raised"]
+                and injected["calls"][-1] == (operation, address)
+                and len(injected["calls"]) == (1 if operation == "bind" else 2))
+
+    def observe_wait(condition, timeout=None):
+        if timeout is not None and before_fallback():
+            pytest.fail("fixed-port fallback entered a timed wait")
+        return wait(condition, timeout)
+
+    def observe_sleep(seconds):
+        if before_fallback():
+            pytest.fail("fixed-port fallback slept before redialing")
+        return sleep(seconds)
+
+    monkeypatch.setattr(threading.Condition, "wait", observe_wait)
+    monkeypatch.setattr(time, "sleep", observe_sleep)
     try:
         assert client.connect(), "the client did not connect after WSAEACCES"
         assert injected["raised"]
+        target = (server.host, server.port)
+        expected = [("bind", (client.client_host, client_port))]
+        if operation == "connect":
+            expected.append(("connect", target))  # rejected on the fixed-port socket
+        assert injected["calls"] == expected + [("connect", target)]
         assert client.client_socket.getsockname()[1] != client_port
         assert wait_until(
             lambda: server.clients.get(client.client_socket.getsockname()) is not None
@@ -2983,20 +3085,10 @@ def test_client_falls_back_when_fixed_port_returns_wsaeacces(
 
 @pytest.mark.parametrize("client_port", [None, 0], ids=["unbound", "os-assigned"])
 def test_client_does_not_fallback_on_wsaeacces_without_fixed_port(
-    tmp_path, monkeypatch, client_port
+    tmp_path, monkeypatch, client_port, control_client
 ):
     server = _start_server(tmp_path)
-    client = TCP_Client_Base(
-        host="127.0.0.1",
-        port=server.port,
-        client_host="127.0.0.1",
-        client_port=client_port,
-        is_extend_command=True,
-        is_input_command_in_console=False,
-        is_enable_encrypto=False,
-        is_wait_server=False,
-    )
-    _isolate(client, tmp_path, "client")
+    client = control_client(server.port, client_port)
     server_address = ("127.0.0.1", server.port)
     injected = inject_wsaeacces_once(
         monkeypatch, operation="connect", address=server_address
@@ -3018,6 +3110,75 @@ def test_client_does_not_fallback_on_wsaeacces_without_fixed_port(
     finally:
         client.close()
         server.stop()
+
+
+def test_fixed_port_connection_refusal_does_not_fallback(control_client, monkeypatch):
+    """A real remote refusal is not evidence of a local port conflict."""
+    with socket.socket() as offline:
+        offline.bind(("127.0.0.1", 0))  # bound, not listening
+        target = offline.getsockname()
+        client = control_client(target[1], free_port())
+        attempts = []
+        connect = socket.socket.connect
+
+        def observed_connect(sock, address):
+            attempts.append((sock.getsockname(), address))
+            return connect(sock, address)
+
+        monkeypatch.setattr(socket.socket, "connect", observed_connect)
+        try:
+            assert client.connect() is False
+            assert attempts == [((client.client_host, client.client_port), target)]
+        finally:
+            client.close()
+
+
+def test_closed_client_does_not_load_next_sessions_progress(tmp_path, monkeypatch, control_client):
+    """Retire a negotiated session with its own recovery worker poised to read."""
+    workers = _track_socket_workers(monkeypatch)
+    server = _start_server(tmp_path)
+    client = control_client(server.port)
+    received = []
+    server.add_message_listener(lambda _peer, line: received.append(line))
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    request_resumes = client._request_resumes
+
+    def hold_before_scan(*args, **kwargs):
+        entered.set()
+        assert release.wait(15), "recovery worker was never released"
+        result = request_resumes(*args, **kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(client, "_request_resumes", hold_before_scan)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as caller:
+            try:
+                assert client.connect()
+                assert entered.wait(5), "connect did not dispatch recovery"
+                worker = client._resume_thread
+                peer = client.client_socket.getsockname()
+                assert wait_until(lambda: "/crypto_mode 0" in received)
+                caller.submit(client.close).result(timeout=5)
+                assert worker.is_alive()
+
+                # A new session leaves a valid partial file and the matching download row.
+                partial = tmp_path / "next-session.bin"
+                partial.write_bytes(b"part")
+                row = [4, 8, None, str(partial), [server.host, server.port]]
+                Path(client.file_trans_progress_file).write_text(
+                    json.dumps({"upload": {}, "download": {"202": row}}), encoding="utf-8"
+                )
+            finally:
+                release.set()
+
+        worker.join(timeout=5)
+        assert not worker.is_alive() and finished.is_set(), "recovery did not return normally"
+        assert wait_until(lambda: peer not in server.clients)  # peer consumed through EOF
+        assert not any(line.startswith("/resume_trans ") for line in received)
+        assert 202 not in client.file_recv_progress, "retired worker imported the new row"
+    finally:
+        _close_socket_workers(server, [client], workers)
 
 
 def test_resume_with_a_different_total_is_refused_and_keeps_the_partial_file(tmp_path):
@@ -3163,12 +3324,7 @@ def test_download_resumes_after_connect_without_a_manual_call(tmp_path):
             lambda: server._active_transfer_sockets.get(upload_key) is not dead_leg, timeout=20
         ), "the dead session's leg was never cleared"
         server.start_trans(fid, client_addr, trans_type=0, direction=0)  # the test, not the protocol, parked this leg
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_sock)
 
         assert wait_until(lambda: partial.stat().st_size == len(payload), timeout=30), (
             "the resumed download did not finish"

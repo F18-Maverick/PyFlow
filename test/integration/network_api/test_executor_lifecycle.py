@@ -3,8 +3,10 @@
 import errno
 import select
 import shutil
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
 from queue import Queue
 
@@ -20,6 +22,7 @@ from helpers import (
 from PyFlow.network_api import connect_tcp
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 
+HOST = "127.0.0.1"
 WAIT = 10
 _CLOSED_SOCKET_ERRNOS = {
     errno.EBADF,
@@ -257,3 +260,265 @@ def test_client_reconnect_reuses_executor_until_terminal_close(tmp_path):
         else:
             _stop_server(server, server_thread)
     assert worker is not None and not worker.is_alive()
+
+
+@pytest.fixture
+def dial_target():
+    # Reserve an address throughout the test. listen() brings the peer online.
+    with socket.socket() as target:
+        target.bind((HOST, 0))
+        target.settimeout(WAIT)
+        yield target
+
+
+@contextmanager
+def _connect_call(client, release=None, *, auto=False):
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        attempt = callers.submit(client.start_TCP_client if auto else client.connect)
+        try:
+            yield attempt, callers
+        finally:
+            if release is not None:
+                release.set()
+            client.close()
+
+
+def test_close_retires_unpublished_connection(tmp_path, monkeypatch, dial_target):
+    dial_target.listen()
+    client = _client(tmp_path, "client", dial_target.getsockname()[1])
+    arrived, release = Queue(), threading.Event()
+    connect = socket.socket.connect
+
+    def parked_connect(sock, addr):
+        connect(sock, addr)
+        arrived.put(sock)  # the TCP request reached the peer, but connect hasn't returned
+        if not release.wait(2 * WAIT):
+            pytest.fail("caller was not released")
+
+    monkeypatch.setattr(socket.socket, "connect", parked_connect)
+    with _connect_call(client, release) as (attempt, callers):
+        sock = arrived.get(timeout=WAIT)
+        with dial_target.accept()[0] as peer:
+            peer.settimeout(WAIT)
+            assert peer.getpeername() == sock.getsockname()
+            assert client.client_socket is None and client.receive_thread is None
+            assert not client.running and not client._control_sockets
+            callers.submit(client.close).result(timeout=WAIT)
+            assert not attempt.done() and sock.fileno() == -1
+            assert peer.recv(1) == b""  # even the mode announcement was never sent
+            release.set()
+            assert attempt.result(timeout=WAIT) is False
+            assert not client.running and client.receive_thread is None
+            assert not client._control_sockets and client._resume_thread is None
+            assert not select.select([dial_target], [], [], 0)[0]
+
+
+@contextmanager
+def _mode_peer(target, mode=0):
+    with target.accept()[0] as peer:
+        peer.settimeout(WAIT)
+        with peer.makefile("rb") as stream:
+            assert stream.readline() == f"/crypto_mode {mode}\n".encode()
+        yield peer
+
+
+@pytest.mark.parametrize("end", ["close", "peer-eof", "silent-timeout"])
+def test_mode_wait_ends_with_terminal_refusal(tmp_path, monkeypatch, dial_target, end):
+    dial_target.listen()
+    client = _client(tmp_path, "client", dial_target.getsockname()[1])
+    mode_timeout = 0.25 if end == "silent-timeout" else 2 * WAIT
+    client._crypto_mode_timeout = mode_timeout
+    waiting, notified = threading.Event(), Queue()
+    wait = threading.Condition.wait
+
+    def observe_wait(condition, timeout=None):
+        if timeout != mode_timeout:
+            return wait(condition, timeout)
+        waiting.set()
+        woke = wait(condition, timeout)
+        notified.put(woke)  # distinguish notify from running out the original timeout
+        return woke
+
+    monkeypatch.setattr(threading.Condition, "wait", observe_wait)
+    with _connect_call(client) as (attempt, callers), _mode_peer(dial_target) as peer:
+        assert waiting.wait(WAIT)
+        if end == "close":
+            callers.submit(client.close).result(timeout=WAIT)
+        elif end == "peer-eof":
+            peer.shutdown(socket.SHUT_WR)  # no server mode was announced
+        assert attempt.result(timeout=WAIT) is False
+        assert notified.get(timeout=WAIT) is (end != "silent-timeout")
+        assert peer.recv(1) == b""
+        assert not client.running and not client.receive_thread.is_alive()
+        assert not client._control_sockets and client._resume_thread is None
+        with pytest.raises(RuntimeError):
+            client.submit_task(lambda: None)  # missing mode is terminal, not ordinary loss
+
+
+def test_close_after_mode_agreement_cannot_finish_connect(tmp_path, monkeypatch, dial_target):
+    dial_target.listen()
+    client = _client(tmp_path, "client", dial_target.getsockname()[1], is_enable_encrypto=True)
+    agreed, release = threading.Event(), threading.Event()
+    negotiate = client._crypto_negotiate_mode
+
+    def park_after_agreement():
+        result = negotiate()
+        if result:
+            agreed.set()
+            if not release.wait(2 * WAIT):
+                pytest.fail("negotiating caller was not released")
+        return result
+
+    monkeypatch.setattr(client, "_crypto_negotiate_mode", park_after_agreement)
+    with _connect_call(client, release) as (attempt, callers), _mode_peer(dial_target, 1) as peer:
+        peer.sendall(b"/crypto_mode 1\n")
+        assert agreed.wait(WAIT) and client.receive_thread.is_alive()
+        callers.submit(client.close).result(timeout=WAIT)
+        assert not attempt.done() and peer.recv(1) == b""
+        monkeypatch.setattr(client, "_crypto_start_exchange", lambda: pytest.fail("late exchange"))
+        release.set()
+        assert attempt.result(timeout=WAIT) is False
+        assert not client.running and not client.receive_thread.is_alive()
+        assert not client._control_sockets and client._resume_thread is None
+
+
+def test_failed_mode_write_retires_only_its_session(tmp_path, monkeypatch, dial_target):
+    dial_target.listen()
+    client = _client(tmp_path, "client", dial_target.getsockname()[1])
+    sendall = socket.socket.sendall
+    failed = []
+
+    def interrupt_first_write(sock, data):
+        if sock is client.client_socket and not failed:
+            failed.append(sock)
+            raise ConnectionResetError("mode announcement write failed")
+        return sendall(sock, data)
+
+    monkeypatch.setattr(socket.socket, "sendall", interrupt_first_write)
+    with closing(client):
+        assert client.connect() is False
+        with dial_target.accept()[0] as peer:
+            peer.settimeout(WAIT)
+            assert not client.running and not client._control_sockets
+            assert failed[0].fileno() == -1
+            try:
+                assert peer.recv(1) == b""
+            except ConnectionResetError:
+                pass  # releasing a nonterminal control socket uses abortive close
+            client.receive_thread.join(timeout=WAIT)
+            assert not client.receive_thread.is_alive()
+        with _connect_call(client) as (attempt, _), _mode_peer(dial_target) as peer:
+            peer.sendall(b"/crypto_mode 0\n")
+            assert attempt.result(timeout=WAIT) is True
+
+
+@pytest.mark.parametrize(
+    ("driver", "recover"),
+    [("connect", True), ("connect", False), ("auto-refusal", False), ("auto-disconnect", False)],
+    ids=["inner-retry", "cancel-inner-wait", "cancel-after-refusal", "cancel-after-disconnect"],
+)
+def test_client_waits_once_before_redial(
+    tmp_path, monkeypatch, dial_target, driver, recover
+):
+    auto = driver != "connect"
+    client = _client(tmp_path, "client", dial_target.getsockname()[1],
+                     is_wait_server=driver != "auto-refusal", is_auto_reconnect=auto)
+    if driver == "auto-disconnect":
+        dial_target.listen()
+    steps = Queue()
+    dialer = None
+    connect, wait_for = socket.socket.connect, threading.Condition.wait_for
+
+    def observe_dial(sock, address):
+        nonlocal dialer
+        dialer = threading.current_thread()
+        steps.put("dial")
+        try:
+            return connect(sock, address)
+        except ConnectionRefusedError:
+            dial_target.listen()  # the next real TCP request could now succeed
+            raise
+
+    def observe_wait_for(condition, predicate, timeout=None):
+        if threading.current_thread() is not dialer or timeout is None or client.running:
+            return wait_for(condition, predicate, timeout)
+        steps.put(("wait", timeout))
+        # Keep the cancellation deadline beyond the watchdog so expiry cannot pass as close.
+        stopped = wait_for(condition, predicate, timeout if recover else 2 * WAIT)
+        steps.put(("stopped", stopped))
+        return stopped
+
+    monkeypatch.setattr(socket.socket, "connect", observe_dial)
+    monkeypatch.setattr(threading.Condition, "wait_for", observe_wait_for)
+    with _connect_call(client, auto=auto) as (attempt, callers):
+        assert steps.get(timeout=WAIT) == "dial"
+        if driver == "auto-disconnect":
+            with _mode_peer(dial_target) as peer:
+                peer.sendall(b"/crypto_mode 0\n")
+                assert wait_until(lambda: client._resume_thread is not None)  # admitted session
+        assert steps.get(timeout=WAIT) == ("wait", 1)
+        if recover:
+            assert steps.get(timeout=WAIT) == ("stopped", False)
+            assert steps.get(timeout=WAIT) == "dial"
+            with _mode_peer(dial_target) as peer:
+                peer.sendall(b"/crypto_mode 0\n")
+                assert attempt.result(timeout=WAIT) is True
+                assert peer.getpeername() == client.client_socket.getsockname()
+        else:
+            callers.submit(client.close).result(timeout=WAIT)
+            assert steps.get(timeout=WAIT) == ("stopped", True)
+            assert attempt.result(timeout=WAIT) is (None if auto else False)
+        assert steps.empty() and not select.select([dial_target], [], [], 0)[0]
+
+
+def test_terminal_client_close_stops_auto_reconnect(tmp_path):
+    server, thread = _server(tmp_path, "server")
+    client = _client(
+        tmp_path, "client", server.port, is_wait_server=True, is_auto_reconnect=True
+    )
+    runner = threading.Thread(target=client.start_TCP_client, daemon=True)
+    try:
+        runner.start()
+        assert wait_until(lambda: _peer_on(server, client) is not None)
+        old_control = client.client_socket
+        _stop_server(server, thread)
+        # Wait for an actual post-disconnect retry, not just running=False (the
+        # reconnect driver could still be sleeping and take its terminal branch).
+        assert wait_until(lambda: client.client_socket is not old_control, timeout=WAIT)
+        client.close()
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((HOST, server.port))
+            listener.listen(1)
+            runner.join(timeout=WAIT)
+            assert not runner.is_alive()
+            assert client.connect() is False
+            assert not select.select([listener], [], [], 0)[0], "connected after terminal close"
+    finally:
+        client.close()
+        _stop_server(server, thread)
+        runner.join(timeout=WAIT)
+
+
+def test_late_client_close_preserves_reassigned_port_range(tmp_path):
+    server, thread = _server(tmp_path, "server", is_hand_alloc_port=True)
+    old = _client(tmp_path, "old", server.port)
+    new = _client(tmp_path, "new", server.port)
+    record = Path(old.project_temp_info_dir) / "clients_port_info.log"
+    try:
+        with closing(old), closing(new):
+            assert old.connect() and wait_until(lambda: record.is_file() and record.stat().st_size)
+            assert old.send_message(old.client_socket, "/quit")
+            old.receive_thread.join(WAIT)
+            assert not old.receive_thread.is_alive() and not record.exists()
+
+            assert new.connect() and wait_until(lambda: record.is_file() and record.stat().st_size)
+            assert old.client_num == new.client_num  # the freed ID really was reused
+            reservation = record.read_bytes()
+            old.close()
+            assert record.is_file() and record.read_bytes() == reservation
+        assert not record.exists() and not Path(new.client_port_lock_file).exists()
+    finally:
+        _stop_server(server, thread)
+    assert not Path(server.port_temp_info_path).exists()
+    assert not Path(server.server_port_lock_file).exists()
