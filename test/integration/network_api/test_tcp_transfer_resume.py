@@ -97,6 +97,23 @@ def _start_client(tmp_path, server, name="client", recv_dir=None, **kwargs):
     return client
 
 
+def _wait_for_fixed_port_reconnect(server, client, expected_addr, old_client_sock, old_server_sock):
+    """Wait for both endpoints to publish new control sockets at the original address."""
+    def reconnected():
+        sock = client.client_socket
+        if not client.running or sock is old_client_sock:
+            return False
+        addr = _socket_local_endpoint(sock)  # None while unpublished or already closed
+        if addr is None:
+            return False
+        assert addr == expected_addr, f"the client came back from {addr}, expected {expected_addr}"
+        with server.client_lock:
+            peer = server.clients.get(addr, {}).get("socket")
+            return peer is not None and peer is not old_server_sock and peer.fileno() >= 0
+
+    assert wait_until(reconnected, timeout=20), "the replacement control session was not ready"
+
+
 def _track_socket_workers(monkeypatch):
     """Retain real control, listener, relay and file workers for teardown."""
     workers = []
@@ -784,12 +801,7 @@ def test_upload_resumes_after_a_reconnect(tmp_path):
         assert wait_until(lambda: dead_socket.fileno() == -1, timeout=20), (
             "the reconnect did not release the dead session's socket"
         )
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_side)
 
         def got():
             return partial.exists() and partial.stat().st_size == len(payload)
@@ -3312,12 +3324,7 @@ def test_download_resumes_after_connect_without_a_manual_call(tmp_path):
             lambda: server._active_transfer_sockets.get(upload_key) is not dead_leg, timeout=20
         ), "the dead session's leg was never cleared"
         server.start_trans(fid, client_addr, trans_type=0, direction=0)  # the test, not the protocol, parked this leg
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_sock)
 
         assert wait_until(lambda: partial.stat().st_size == len(payload), timeout=30), (
             "the resumed download did not finish"
