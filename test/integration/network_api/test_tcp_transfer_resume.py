@@ -12,10 +12,14 @@ import builtins
 import hashlib
 import json
 import os
+import select
 import shlex
+import shutil
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -91,6 +95,23 @@ def _start_client(tmp_path, server, name="client", recv_dir=None, **kwargs):
         client.file_transfer_dir = str(recv_dir)
     assert client.connect()
     return client
+
+
+def _wait_for_fixed_port_reconnect(server, client, expected_addr, old_client_sock, old_server_sock):
+    """Wait for both endpoints to publish new control sockets at the original address."""
+    def reconnected():
+        sock = client.client_socket
+        if not client.running or sock is old_client_sock:
+            return False
+        addr = _socket_local_endpoint(sock)  # None while unpublished or already closed
+        if addr is None:
+            return False
+        assert addr == expected_addr, f"the client came back from {addr}, expected {expected_addr}"
+        with server.client_lock:
+            peer = server.clients.get(addr, {}).get("socket")
+            return peer is not None and peer is not old_server_sock and peer.fileno() >= 0
+
+    assert wait_until(reconnected, timeout=20), "the replacement control session was not ready"
 
 
 def _track_socket_workers(monkeypatch):
@@ -780,12 +801,7 @@ def test_upload_resumes_after_a_reconnect(tmp_path):
         assert wait_until(lambda: dead_socket.fileno() == -1, timeout=20), (
             "the reconnect did not release the dead session's socket"
         )
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_side)
 
         def got():
             return partial.exists() and partial.stat().st_size == len(payload)
@@ -2520,6 +2536,154 @@ def test_forward_route_survives_a_refused_target_listener_and_reload(tmp_path, m
         _close_socket_workers(server, clients, workers)
 
 
+@pytest.mark.parametrize("at_eof", [False, True], ids=["partial", "before-final-ack"])
+def test_forward_one_to_one_session_recovery(tmp_path, monkeypatch, at_eof):
+    """B's final ACK cannot erase C's same-path row; only C replays after reconnect."""
+    chunk = 8192
+    workers = _track_socket_workers(monkeypatch)
+    server = _start_server(tmp_path, file_transfer_chunk_len=chunk)
+    clients = []
+    b_ready, c_ready, replay_ready = (threading.Event() for _ in range(3))
+    finish_b, retire_c, finish_replay = (threading.Event() for _ in range(3))
+
+    def gate_ack(target, ready, release):
+        send = target.send_message
+
+        def gated(sock, message, is_send_raw=False):
+            if message == target.server_received_file_data_sign and not release.is_set():
+                ready.set()
+                assert release.wait(20), "final target ACK was not released"
+            return send(sock, message, is_send_raw=is_send_raw)
+
+        monkeypatch.setattr(target, "send_message", gated)
+
+    try:
+        source = _start_client(tmp_path, server, name="source", is_forward_one_to_one=True,
+                               max_thread_num=2, file_transfer_chunk_len=chunk)
+        clients.append(source)
+        for name in ("B", "C"):
+            clients.append(_start_client(tmp_path, server, name=name, recv_dir=tmp_path / name,
+                                         client_port=free_port(), file_transfer_chunk_len=chunk))
+        _, b, c = clients
+        origin, bp, cp = (node.client_socket.getsockname() for node in clients)
+        assert wait_until(lambda: {origin, bp, cp} <= server.clients.keys())
+        path = tmp_path / "same source.bin"
+        payload = os.urandom(4 * chunk + 17)
+        path.write_bytes(payload)
+        destination = "original/nested path"
+        c_output = tmp_path / "C" / destination / path.name
+        gate_ack(b, b_ready, finish_b)
+        if at_eof:
+            gate_ack(c, c_ready, retire_c)
+        else:
+            receive = c.receive_message
+
+            def stop_after_prefix(sock, size):
+                if sock is not c.client_socket and not retire_c.is_set() and any(
+                    row[0] >= chunk for row in c.file_recv_progress.copy().values()
+                ):
+                    c_ready.set()
+                    assert retire_c.wait(20), "partial receiver was not released"
+                return receive(sock, size)
+
+            monkeypatch.setattr(c, "receive_message", stop_after_prefix)
+
+        outcomes, dispatches = [], []
+        real_forward = source._forward_one
+
+        def observe_forward(*args, **kwargs):
+            ok = real_forward(*args, **kwargs)
+            outcomes.append((tuple(args[4]), ok))
+            return ok
+
+        def observe_dispatch(peer, msg):
+            if isinstance(msg, str) and msg.startswith("/file "):
+                dispatches.append((peer, int(shlex.split(msg)[-1])))
+
+        monkeypatch.setattr(source, "_forward_one", observe_forward)
+        server.add_send_message_listener(observe_dispatch)
+        source.forward_file_console(shlex.join(["/forward_file", str(path), repr(bp),
+                                                repr(cp), destination]))
+        assert b_ready.wait(15) and c_ready.wait(15)
+        rows = source.file_upload_progress.copy()
+        assert len(rows) == 2 and all(row[3] == str(path) for row in rows.values())
+        keys = {row[4]: key for key, row in rows.items()}
+        b_key, c_key = keys[bp], keys[cp]
+        assert b_key[0] == c_key[0] == (source.host, source.port) and b_key != c_key
+        route = server._fid_routes[c_key[1]]
+        child = route["targets"][cp]
+        b_child = server._fid_routes[b_key[1]]["targets"][bp]
+        assert child != b_child and set(route["targets"]) == {cp}
+        assert wait_until(lambda: source.file_upload_progress[c_key][0] == len(payload))
+        old = c.client_socket
+        # Server FIN first keeps C's configured port reusable. Its native
+        # control teardown closes the blocked read/ACK socket, not B's leg.
+        server.clients[cp]["socket"].shutdown(socket.SHUT_WR)
+        c.receive_thread.join(10)
+        assert not c.receive_thread.is_alive() and not c.running
+        c._release_client_socket()
+        retire_c.set()
+        assert wait_until(lambda: outcomes == [((cp,), False)] and cp not in server.clients
+                          and not c._receive_transfers, timeout=10)
+        offset = c_output.stat().st_size
+        if at_eof:
+            assert offset == len(payload)
+        else:
+            assert 0 < offset < len(payload)
+        assert c_output.read_bytes() == payload[:offset]
+        row = c.file_recv_progress[child]
+        assert row[:3] == [offset, len(payload), None]
+        # The destination from the wire can retain forward slashes on Windows.
+        assert os.path.normpath(row[3]) == str(c_output)
+        assert row[4:] == [origin]
+        finish_b.set()
+        assert wait_until(lambda: outcomes == [((cp,), False), ((bp,), True)]
+                          and not server._forward_relays, timeout=15)
+        assert (tmp_path / "B" / destination / path.name).read_bytes() == payload
+        assert server._fid_routes == {c_key[1]: route} and not route["completed"]
+        assert server._fid_route_index == {(cp, child): c_key[1]}
+        assert set(source.file_upload_progress) == {c_key} and not b.file_recv_progress
+        with open(source.file_trans_progress_file, encoding="utf-8") as snapshot:
+            assert json.load(snapshot)["upload"] == {
+                json.dumps(c_key, separators=(",", ":")):
+                    [len(payload), len(payload), None, str(path), list(cp)]
+            }
+
+        # Count successful replay traffic, not attempted sends. C must request
+        # its disk offset even though the source had already uploaded everything.
+        requests, sizes = [], []
+
+        def observe_replay(_, msg):
+            if isinstance(msg, bytes):
+                sizes.append(len(msg))
+            elif msg.startswith("/forward_item "):
+                requests.append(shlex.split(msg))
+
+        source.add_send_message_listener(observe_replay)
+        gate_ack(c, replay_ready, finish_replay)
+        assert c.connect() and c.client_socket is not old and c.client_socket.getsockname() == cp
+        assert replay_ready.wait(15)
+        assert requests == [["/forward_item", "file", f"fid={c_key[1]}", f"resume={offset}",
+                             path.name, repr(cp)]]
+        assert server._fid_routes[c_key[1]] is route and not route["completed"]
+        assert c_key in source.file_upload_progress and len(outcomes) == 2
+        finish_replay.set()
+        assert wait_until(lambda: outcomes == [((cp,), False), ((bp,), True), ((cp,), True)]
+                          and not server._forward_relays, timeout=15)
+        assert sum(sizes) == 4 + len(path.name.encode()) + 8 + len(payload) - offset
+        initial = [(f"{bp[0]}:{bp[1]}", b_child), (f"{cp[0]}:{cp[1]}", child)]
+        assert sorted(dispatches[:2]) == sorted(initial) and dispatches[2:] == [initial[1]]
+        assert c_output.read_bytes() == payload
+        assert not server._fid_routes and not server._fid_route_index
+        assert wait_until(lambda: not source.file_upload_progress and not c.file_recv_progress
+                          and not server._receive_transfers and not source._resume_sends)
+    finally:
+        retire_c.set()
+        finish_b.set()
+        finish_replay.set()
+        _close_socket_workers(server, clients, workers)
+
+
 def test_forward_route_is_removed_only_after_all_real_targets_complete(tmp_path, monkeypatch):
     """A completed sibling leaves the route live until the other real ACK arrives."""
     workers = _track_socket_workers(monkeypatch)
@@ -2554,12 +2718,18 @@ def test_forward_route_is_removed_only_after_all_real_targets_complete(tmp_path,
         payload = os.urandom(96 * 1024)
         src.write_bytes(payload)
         result = {}
-        sender = threading.Thread(
-            target=lambda: result.update(ack=source._forward_one(
-                "file", "", src.name, str(src), targets)), daemon=True,
-        )
-        sender.start()
+        senders = []
+        transfer = source.file_transfer_mode
+
+        def observe_upload(*args, **kwargs):
+            senders.append(threading.current_thread())
+            result["ack"] = transfer(*args, **kwargs)
+            return result["ack"]
+
+        monkeypatch.setattr(source, "file_transfer_mode", observe_upload)
+        source.forward_file_console(shlex.join(["/forward_file", str(src), *map(repr, targets)]))
         assert held.wait(15), "the second Target never reached its final ACK"
+        sender, = senders  # The default public command opened one shared upload.
         assert sender.is_alive() and result == {}
         assert len(server._fid_routes) == 1
         fid, route = next(iter(server._fid_routes.items()))
@@ -2754,7 +2924,35 @@ def test_download_resumes_over_the_encrypted_channel(tmp_path, monkeypatch, forw
         _close_socket_workers(server, clients, workers)
 
 
-def test_client_connects_when_its_configured_port_is_taken(tmp_path):
+@pytest.fixture
+def control_client(tmp_path, monkeypatch):
+    # Constructors and sent-record flushes also use paths relative to the module.
+    table = Path(connect_tcp.__file__).with_name("decode_command_table.json")
+    shutil.copyfile(table, tmp_path / table.name)
+    monkeypatch.setattr(connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
+
+    def make(port, client_port=None, *, wait_server=False):
+        client = TCP_Client_Base(
+            host="127.0.0.1", port=port, client_host="127.0.0.1", client_port=client_port,
+            is_extend_command=True, is_input_command_in_console=False,
+            is_enable_encrypto=False, is_wait_server=wait_server,
+        )
+        _isolate(client, tmp_path, "client")
+        return client
+
+    return make
+
+
+def _occupy_loopback_port(holder):
+    if os.name == "nt":
+        # A Windows client sets SO_REUSEADDR; deny even that second bind.
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    return holder.getsockname()
+
+
+def test_client_connects_when_its_configured_port_is_taken(tmp_path, control_client):
     """A configured client port that is held elsewhere does not stop the client.
 
     The port can be stuck after a session ends (TIME_WAIT on Windows), so the
@@ -2763,20 +2961,10 @@ def test_client_connects_when_its_configured_port_is_taken(tmp_path):
     """
     server = _start_server(tmp_path)
     holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    taken = free_port()
-    holder.bind(("127.0.0.1", taken))  # no SO_REUSEADDR: the bind must fail
+    _, taken = _occupy_loopback_port(holder)
     client = None
     try:
-        client = TCP_Client_Base(
-            host="127.0.0.1",
-            port=server.port,
-            client_host="127.0.0.1",
-            client_port=taken,
-            is_extend_command=True,
-            is_input_command_in_console=False,
-            is_enable_encrypto=False,
-        )
-        _isolate(client, tmp_path, "client")
+        client = control_client(server.port, taken, wait_server=True)
         assert client.connect(), "the client did not connect around the taken port"
         assert client.client_socket.getsockname()[1] != taken, (
             "the client reported the port it could not bind"
@@ -2791,22 +2979,64 @@ def test_client_connects_when_its_configured_port_is_taken(tmp_path):
         server.stop()
 
 
+def test_close_after_occupied_bind_prevents_os_port_fallback(control_client, monkeypatch):
+    """Stop between the kernel's rejection of the fixed port and a second dial."""
+    failed_bind = threading.Event()
+    release = threading.Event()
+    candidates, dials = [], []
+    with socket.socket() as holder, socket.socket() as listener:
+        fixed = _occupy_loopback_port(holder)
+        listener.bind(("127.0.0.1", 0))  # reserve the target until it comes online
+        client = control_client(listener.getsockname()[1], fixed[1])
+
+        class ObservedSocket(socket.socket):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                candidates.append(self)
+
+            def bind(self, address):
+                try:
+                    return super().bind(address)
+                except OSError:
+                    if address == fixed:
+                        failed_bind.set()
+                        assert release.wait(15), "occupied bind was never released"
+                    raise
+
+            def connect(self, address):
+                dials.append(address)
+                return super().connect(address)
+
+        monkeypatch.setattr(socket, "socket", ObservedSocket)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as callers:
+                pending = callers.submit(client.connect)
+                try:
+                    assert failed_bind.wait(5), "the kernel did not reject the fixed port"
+                    callers.submit(client.close).result(timeout=5)
+                    assert not pending.done(), "close waited out the held caller"
+                    assert candidates[0].fileno() == -1
+                    listener.listen()
+                finally:
+                    release.set()
+                assert pending.result(timeout=5) is False
+
+            # Even a fallback immediately closed before publication queues an accept.
+            assert not select.select([listener], [], [], 0)[0], "late TCP request at the peer"
+            assert len(candidates) == 1 and not dials, "a fallback was attempted after close"
+            assert not client.running and client.client_socket is None
+            assert client.receive_thread is None and not client._control_sockets
+        finally:
+            client.close()
+
+
 @pytest.mark.parametrize("operation", ["bind", "connect"])
 def test_client_falls_back_when_fixed_port_returns_wsaeacces(
-    tmp_path, monkeypatch, operation
+    tmp_path, monkeypatch, operation, control_client
 ):
     server = _start_server(tmp_path)
     client_port = free_port()
-    client = TCP_Client_Base(
-        host="127.0.0.1",
-        port=server.port,
-        client_host="127.0.0.1",
-        client_port=client_port,
-        is_extend_command=True,
-        is_input_command_in_console=False,
-        is_enable_encrypto=False,
-    )
-    _isolate(client, tmp_path, "client")
+    client = control_client(server.port, client_port, wait_server=True)
     address = (
         ("127.0.0.1", client_port)
         if operation == "bind"
@@ -2815,9 +3045,35 @@ def test_client_falls_back_when_fixed_port_returns_wsaeacces(
     injected = inject_wsaeacces_once(
         monkeypatch, operation=operation, address=address
     )
+    # Only check the interval after the injected conflict and before the next
+    # connect. The successful fallback must still run real mode negotiation.
+    caller, wait, sleep = threading.current_thread(), threading.Condition.wait, time.sleep
+
+    def before_fallback():
+        return (threading.current_thread() is caller and injected["raised"]
+                and injected["calls"][-1] == (operation, address)
+                and len(injected["calls"]) == (1 if operation == "bind" else 2))
+
+    def observe_wait(condition, timeout=None):
+        if timeout is not None and before_fallback():
+            pytest.fail("fixed-port fallback entered a timed wait")
+        return wait(condition, timeout)
+
+    def observe_sleep(seconds):
+        if before_fallback():
+            pytest.fail("fixed-port fallback slept before redialing")
+        return sleep(seconds)
+
+    monkeypatch.setattr(threading.Condition, "wait", observe_wait)
+    monkeypatch.setattr(time, "sleep", observe_sleep)
     try:
         assert client.connect(), "the client did not connect after WSAEACCES"
         assert injected["raised"]
+        target = (server.host, server.port)
+        expected = [("bind", (client.client_host, client_port))]
+        if operation == "connect":
+            expected.append(("connect", target))  # rejected on the fixed-port socket
+        assert injected["calls"] == expected + [("connect", target)]
         assert client.client_socket.getsockname()[1] != client_port
         assert wait_until(
             lambda: server.clients.get(client.client_socket.getsockname()) is not None
@@ -2829,20 +3085,10 @@ def test_client_falls_back_when_fixed_port_returns_wsaeacces(
 
 @pytest.mark.parametrize("client_port", [None, 0], ids=["unbound", "os-assigned"])
 def test_client_does_not_fallback_on_wsaeacces_without_fixed_port(
-    tmp_path, monkeypatch, client_port
+    tmp_path, monkeypatch, client_port, control_client
 ):
     server = _start_server(tmp_path)
-    client = TCP_Client_Base(
-        host="127.0.0.1",
-        port=server.port,
-        client_host="127.0.0.1",
-        client_port=client_port,
-        is_extend_command=True,
-        is_input_command_in_console=False,
-        is_enable_encrypto=False,
-        is_wait_server=False,
-    )
-    _isolate(client, tmp_path, "client")
+    client = control_client(server.port, client_port)
     server_address = ("127.0.0.1", server.port)
     injected = inject_wsaeacces_once(
         monkeypatch, operation="connect", address=server_address
@@ -2864,6 +3110,75 @@ def test_client_does_not_fallback_on_wsaeacces_without_fixed_port(
     finally:
         client.close()
         server.stop()
+
+
+def test_fixed_port_connection_refusal_does_not_fallback(control_client, monkeypatch):
+    """A real remote refusal is not evidence of a local port conflict."""
+    with socket.socket() as offline:
+        offline.bind(("127.0.0.1", 0))  # bound, not listening
+        target = offline.getsockname()
+        client = control_client(target[1], free_port())
+        attempts = []
+        connect = socket.socket.connect
+
+        def observed_connect(sock, address):
+            attempts.append((sock.getsockname(), address))
+            return connect(sock, address)
+
+        monkeypatch.setattr(socket.socket, "connect", observed_connect)
+        try:
+            assert client.connect() is False
+            assert attempts == [((client.client_host, client.client_port), target)]
+        finally:
+            client.close()
+
+
+def test_closed_client_does_not_load_next_sessions_progress(tmp_path, monkeypatch, control_client):
+    """Retire a negotiated session with its own recovery worker poised to read."""
+    workers = _track_socket_workers(monkeypatch)
+    server = _start_server(tmp_path)
+    client = control_client(server.port)
+    received = []
+    server.add_message_listener(lambda _peer, line: received.append(line))
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    request_resumes = client._request_resumes
+
+    def hold_before_scan(*args, **kwargs):
+        entered.set()
+        assert release.wait(15), "recovery worker was never released"
+        result = request_resumes(*args, **kwargs)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(client, "_request_resumes", hold_before_scan)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as caller:
+            try:
+                assert client.connect()
+                assert entered.wait(5), "connect did not dispatch recovery"
+                worker = client._resume_thread
+                peer = client.client_socket.getsockname()
+                assert wait_until(lambda: "/crypto_mode 0" in received)
+                caller.submit(client.close).result(timeout=5)
+                assert worker.is_alive()
+
+                # A new session leaves a valid partial file and the matching download row.
+                partial = tmp_path / "next-session.bin"
+                partial.write_bytes(b"part")
+                row = [4, 8, None, str(partial), [server.host, server.port]]
+                Path(client.file_trans_progress_file).write_text(
+                    json.dumps({"upload": {}, "download": {"202": row}}), encoding="utf-8"
+                )
+            finally:
+                release.set()
+
+        worker.join(timeout=5)
+        assert not worker.is_alive() and finished.is_set(), "recovery did not return normally"
+        assert wait_until(lambda: peer not in server.clients)  # peer consumed through EOF
+        assert not any(line.startswith("/resume_trans ") for line in received)
+        assert 202 not in client.file_recv_progress, "retired worker imported the new row"
+    finally:
+        _close_socket_workers(server, [client], workers)
 
 
 def test_resume_with_a_different_total_is_refused_and_keeps_the_partial_file(tmp_path):
@@ -3009,12 +3324,7 @@ def test_download_resumes_after_connect_without_a_manual_call(tmp_path):
             lambda: server._active_transfer_sockets.get(upload_key) is not dead_leg, timeout=20
         ), "the dead session's leg was never cleared"
         server.start_trans(fid, client_addr, trans_type=0, direction=0)  # the test, not the protocol, parked this leg
-        assert wait_until(lambda: server.clients.get(client_addr) is not None, timeout=20), (
-            "the client did not come back"
-        )
-        assert client.client_socket.getsockname() == client_addr, (
-            "the client came back from a different port"
-        )
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_sock)
 
         assert wait_until(lambda: partial.stat().st_size == len(payload), timeout=30), (
             "the resumed download did not finish"

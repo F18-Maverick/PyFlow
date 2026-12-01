@@ -1,0 +1,23 @@
+# TCP control-session lifecycle
+
+## Server startup and shutdown (A1)
+
+`TCP_Server_Base.stop()` can retire a listener during `bind()` or `listen()`. A stopped instance refuses `start_TCP_Server()` without opening a socket. If shutdown wins before startup publishes `running`, startup returns `False`; a normal shutdown after publication still returns `None`. Discarded transfer progress still prevents startup with `RuntimeError`.
+
+### Modules and interactions
+
+In `PyFlow/network_api/connect_tcp.py`, the shared configuration-lifecycle wrapper refuses terminal startup before reopening configuration bookkeeping. Inside `TCP_Server_Base`, `start_TCP_Server()` hands the listener to `stop()` before binding. The threaded and asyncio accept paths hand each socket to reader registration under the same lock that shutdown uses to take its cleanup snapshot. Socket shutdown and executor drain take place outside that lock. No other product module or wire message changed.
+
+In both threaded and asyncio modes, shutdown also covers the handoff from an accepted socket to its reader. A connection waiting for registration is closed rather than greeted or added to `clients` after shutdown. A new instance can listen on the same available address while the old startup caller unwinds. This does not change the external `stop()` wait for accepted custom handlers.
+
+See the [Server API](../Network_APIs/TCP_Server_APIs.rst) for the caller contract. The [E2 report](../../plans/custom-executor-shutdown-report.md) records the behavior before these fixes.
+
+## Client connection attempts and retries (A2)
+
+`TCP_Client_Base.connect()` in `PyFlow/network_api/connect_tcp.py` registers a candidate before `bind()` or `connect()`. Terminal `close()` can therefore close its socket without waiting for the application thread making the call. A request already sent to the OS may be accepted by the peer, but a losing candidate never becomes `client_socket`, starts a reader, or sends a mode announcement. If publication wins instead, shutdown retires the published socket and reader.
+
+The reader and `connect()` coordinate mode negotiation with shutdown. EOF before the peer announces its mode is a terminal refusal, as are a mismatch and a missing announcement at timeout. If close wins the handoff after mode agreement, `connect()` returns `False` without starting key exchange or resume work. A delayed recovery worker cannot load progress for an already retired session. Successful connections still return `True`; discarding progress still prevents startup with `RuntimeError`.
+
+The first dial is immediate. A refusal or timeout with `is_wait_server=True` gets one interruptible second between attempts. With waiting off, `connect()` makes no such retry; the auto-reconnect driver retains its own one-second interval. A fixed local port conflict allows one immediate attempt from an OS-assigned port on the same server, unless the client has closed. Loss of an established connection can still reconnect using the same executor.
+
+See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to the wire protocol, progress format, or port-range ownership model.
