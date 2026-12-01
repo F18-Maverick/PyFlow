@@ -59,10 +59,11 @@ The parameters of the ``__init__`` method are as follows:
   user-supplied RSA keys. Both files must exist, parse as PEM, and pair
   with each other; an invalid pair is silently ignored and the default
   key lookup is used instead (``None`` keeps the default lookup).
-- ``max_mem_buff``: The forward pump's queued-byte high-water mark, in MiB and
-  stored as bytes. The reader waits for low-water drain, applying TCP flow
-  control independently of user pause/start. One fan-out enqueue may overshoot;
-  it is not a total process RAM ceiling. The default is 2048.
+- ``max_mem_buff``: Shared queue budget for all native file and folder relays
+  on this server, in MiB (default 2048). Each downstream copy of a header or
+  body segment counts until its send returns or the copy is discarded. When
+  the shared budget is full, readers wait without changing user pause/start
+  state. This limits pending delivery bytes, not total process RAM.
 - ``recv_messages_chunk_len``: The number of bytes read per receive on the
   control connection, covering commands and messages. The default is 4096.
 - ``file_transfer_chunk_len``: The chunk size in bytes for streaming a file
@@ -149,17 +150,11 @@ If you set ``is_extend_command=True``, the instance will
 not auto-start and you should call ``start_TCP_Server()`` 
 manually when ready.*
 
-.. code-block:: python
+See :meth:`~PyFlow.network_api.connect_tcp.TCP_Server_Base.start_TCP_Server`.
 
-    def start_TCP_Server(self: Self) -> Any:
-        ...
-
-In the `start_TCP_Server` method, we first create a 
-TCP server socket and bind it to the ``self.host`` and 
-``self.port`` which are initialized in the ``__init__`` method. 
-
-*Note: The server socket which is set up in the `start_TCP_Server` 
-method is based on IPv4 form.*
+On an open instance, ``start_TCP_Server()`` creates an IPv4 listener for
+``(self.host, self.port)``. The instance owns that socket before ``bind()``:
+``stop()`` can close it even while startup is still in progress.
 
 Secondly, according to the ``self.is_input_command_in_console`` 
 parameter, we will start a thread to listen to the console 
@@ -167,11 +162,10 @@ input of the server or not.
 
 After that, a main loop to accept clients will be started.
 
-*Note: there is another global variable ``self.running`` 
-which is set to ``True`` after the server socket is 
-successfully created. The ``self.running`` variable is 
-used to control the main loop of the TCP server, and it 
-will be set to ``False`` when the server is shutting down.*
+``running`` becomes ``True`` only after ``listen()`` succeeds and startup wins
+the handoff with ``stop()``. A stopped instance refuses startup without opening
+a socket. Losing the handoff before publication is a refusal, not a normal
+exit from the accept loop. Discarded transfer progress still prevents startup.
 
 With ``is_asynic_clients_io=True`` the main loop is the asyncio event loop
 instead: it accepts clients in non-blocking mode and schedules one coroutine
@@ -213,29 +207,28 @@ the function `stop`. And the stop function has been defined as:
     def stop(self: Self) -> None:
         ...
 
-To stop the TCP server, it first sets the ``self.running``
-variable to False, to stop the main loop of the server. 
-After that, it calls the `free_port` function to free the 
-port which has been allocated. And the `free_port` has been 
-defined as:
+`stop()` is terminal for the server instance. It disables listener delivery, shuts
+down and closes accepted control sockets and the listening socket, wakes the
+asyncio accept loop when used, retires session-owned transfer resources, releases
+the manually allocated server range, and persists interrupted transfer progress.
 
-.. code-block:: python
+The custom-command executor then rejects new submissions and wakes callers waiting
+for capacity. Queued futures are cancelled. An external `stop()` waits without a
+timeout for running custom handlers, then flushes the record stores. Socket-bound
+handlers can leave their I/O wait when the control socket is shut down; a handler
+blocked on an unrelated event, device, or computation can keep `stop()` waiting
+indefinitely. Python does not forcibly terminate handler threads. If a pool worker
+calls `stop()` itself, it initiates non-waiting shutdown to avoid joining itself;
+that worker exits after the handler returns.
 
-    def free_port(self: Self) -> None:
-        ...
+Both reader modes track accepted connections while they are being handed to
+their readers, before they appear in ``clients``. If shutdown wins this
+handoff, the connection is closed without a greeting or a late registration.
+If registration wins, ``stop()`` closes the registered connection instead.
 
-*Note: For more details of the `free_port` function, 
-see the :ref:`tcp-server-port-allocation-api` section.*
-
-At the end of the operations, the TCP server closes all client sockets stored in the
-``self.clients`` dictionary and also closes the server socket.
-
-Before closing the listening socket it shuts it down, which releases a thread
-that is blocked in ``accept()`` (closing alone would leave the port listening
-until that call returned). ``stop`` also wins against a start that has not
-finished binding: if it runs before ``start_TCP_Server`` reaches the accept
-loop, that call closes the socket it just bound and returns without starting,
-so a stopped server cannot come up behind the caller's back.
+``stop()`` does not need the ordinary thread calling ``start_TCP_Server()``
+to return before releasing the listener. A **new** instance can serve the
+same address once it is available; the old instance cannot be restarted.
 
 *Note: The ``self.clients`` variable is a dictionary that 
 maps client address tuples to an info dictionary. The 
@@ -903,6 +896,14 @@ worker slot is released when the call finishes. This allows
 long-running
 or blocking command handlers to run without blocking the 
 main server loop.
+
+Admission is bounded by ``max_custom_workers`` for accepted futures. A completed,
+failed, or cancelled future returns exactly one slot. Once `stop()` begins, new
+submissions are rejected with ``RuntimeError``; callers waiting for a slot are
+woken and rejected as well. An external `stop()` waits for accepted running
+handlers to finish and flushes the record stores. A pool worker that calls
+`stop()` does not wait for itself; its handler returns, the worker exits, and the
+deferred final flush completes.
 
 In this high-level TCP network protocol, a temporary TCP server
 and client can also be created very simply. The temporary
