@@ -8513,6 +8513,8 @@ class TCP_Client_Base:  # TCP client class
         self.latest_port = None
         self.timeout = timeout
         self.client_socket = None
+        self._connection_changed = threading.Condition()  # publication, negotiation and shutdown
+        self._connecting_socket = None  # owned before bind/connect, never a published session
         self.running = False
         self._stopped = False  # a close() before connect() must stick
         self.receive_thread = None
@@ -8613,8 +8615,7 @@ class TCP_Client_Base:  # TCP client class
         self._crypto_push_active = set()
         self._crypto_send_lock = threading.Lock()  # send+encrypt ordered: wire order == seq order
         self._crypto_handshake_gen = 0  # bumped on handshake start; stale flows act/close no-op
-        self._crypto_mode_event = threading.Event()  # set once the server announced its crypto mode
-        self._crypto_mode_ok = False  # server mode matches ours (negotiated at connect)
+        self._crypto_mode_ok = None  # under _connection_changed: None until the reader has a mode
         self._crypto_mode_timeout = 10  # seconds to wait for the server's mode announcement
 
         self._crypto_requested_server_pub = False
@@ -9878,6 +9879,77 @@ class TCP_Client_Base:  # TCP client class
         recv_thread.start()
         return client_sock, recv_thread, stop_event
 
+    def _wait_to_retry(self):
+        """Wait one second between attempts unless terminal close cancels the retry."""
+        with self._connection_changed:
+            return not self._connection_changed.wait_for(lambda: self._stopped, timeout=1)
+
+    def _connect_control_socket(self):
+        """Dial one candidate at a time, including the immediate fixed-port fallback."""
+        port = self.client_port
+        while True:
+            with self._connection_changed:
+                if self._stopped:
+                    return None
+                sock = self._connecting_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            published = False
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.settimeout(5 if self.timeout is None else self.timeout)
+                self._log(f"connecting to {self.host}:{self.port}...")
+                local_address = (self.client_host, port) if port is not None else None
+                try:
+                    if local_address is not None:
+                        sock.bind(local_address)
+                    sock.connect((self.host, self.port))
+                except OSError as exc:
+                    if not _should_fallback_local_port(port, exc):
+                        raise
+                    self._log(f"client port {port} is not available ({exc}); "
+                              "connecting from an OS-assigned port instead")
+                    port = None
+                    continue
+                with self._connection_changed:
+                    if self._stopped:
+                        return None
+                    self._publish_control_socket(sock, local_address)
+                    published = True
+                    self._connecting_socket = None
+                return sock
+            finally:
+                if not published:
+                    # Keep the candidate discoverable by close() until its fd is closed.
+                    sock.close()
+                    with self._connection_changed:
+                        if self._connecting_socket is sock:
+                            self._connecting_socket = None
+
+    def _publish_control_socket(self, sock, local_address):
+        """Hand a connected candidate to a started reader under _connection_changed."""
+        def read_session():
+            with self._connection_changed:
+                if self._stopped or self.client_socket is not sock:
+                    return
+            self.receive_messages()
+
+        channel = None
+        if self.is_enable_encrypto and self.crypto is not None:
+            channel = _SecureChannel(
+                sock, self._crypto_session_ensure(), self._log, self._debug,
+                send_lock=self._crypto_send_lock, on_disable=lambda: self._crypto_drop_secure(sock),
+            )
+        reader = threading.Thread(target=read_session, daemon=True)
+        reader.start()  # read_session cannot consume a partially published session
+        if channel is not None:
+            with self._crypto_lock:
+                self._channels[sock] = channel
+        self._crypto_mode_ok = None
+        self.local_address = local_address
+        self.client_socket = sock
+        self._control_sockets.add(sock)
+        self.receive_thread = reader
+        self.running = True
+
     def _crypto_negotiate_mode(self):
         """Announce our encryption mode and wait for the server's.
 
@@ -9888,28 +9960,37 @@ class TCP_Client_Base:  # TCP client class
         Returns:
             bool: Result produced by the operation.
         """
-        self.send_message(
-            self.client_socket,
-            f"/crypto_mode {1 if self.is_enable_encrypto else 0}",
-            is_send_raw=True,
-        )
-        if not self._crypto_mode_event.wait(timeout=self._crypto_mode_timeout):
+        with self._connection_changed:
+            sock = self.client_socket
+            announce = self.running and self._crypto_mode_ok is not False
+        if announce:
+            self.send_message(
+                sock, f"/crypto_mode {1 if self.is_enable_encrypto else 0}", is_send_raw=True
+            )
+        with self._connection_changed:
+            self._connection_changed.wait_for(
+                lambda: self._crypto_mode_ok is not None or not self.running or self._stopped,
+                timeout=self._crypto_mode_timeout,
+            )
+            if self.client_socket is not sock:
+                return False
+            agreed = self._crypto_mode_ok
+            if self._stopped and agreed is not False:
+                return False  # explicit close, not the reader's mode refusal
+        if agreed is None:
             self._log("crypto: server did not announce its encryption mode, disconnecting")
-            self.close()
-            return False
-        if not self._crypto_mode_ok:
-            self.close()  # mismatch: the receive thread signalled the refusal; close idempotently
-            return False
-        return True
+        if not agreed:
+            self.close()  # retain the terminal refusal for a missing or mismatched mode
+        return bool(agreed)
 
     @_config_lifecycle(starting=True)
     def connect(self):  # connect to server
         """Connect to the server and start reading from it.
 
-        Binds ``client_port`` when one was configured, then retries while
-        ``is_wait_server`` is True and the server is not reachable yet. Once the
-        socket is up the receive thread is started and the encryption mode is
-        negotiated, which closes the connection when the two sides disagree.
+        A fixed local port conflict gets one immediate fallback to an OS port.
+        With ``is_wait_server``, timeout or refusal delays the next attempt by
+        one second. Terminal close retires the candidate or active socket and
+        wakes both retries and mode negotiation; a mismatch still closes the client.
 
         Returns:
             bool: True when the connection is established (and, if encryption is
@@ -9918,108 +9999,59 @@ class TCP_Client_Base:  # TCP client class
         """
         retired = self._release_client_socket()
         previous_resume = self._resume_thread
-        while not self._stopped:
-            try:
-                local_address = (
-                    (self.client_host, self.client_port)
-                    if self.client_port is not None
-                    else None
-                )
-                while True:
-                    self.client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    self.client_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if self.timeout != None:
-                        self.client_socket.settimeout(self.timeout)  # connect over 5 seconds timeout
-                    else:
-                        self.client_socket.settimeout(5)
-                    self._log(f"connecting to {self.host}:{self.port}...")
-                    self.local_address = local_address
-                    try:
-                        if local_address is not None:
-                            self.client_socket.bind(local_address)
-                        self.client_socket.connect((self.host, self.port))
-                        break
-                    except OSError as e:
-                        # The configured source port may be unavailable because
-                        # of TIME_WAIT or a Windows reserved-port denial. The
-                        # previous session can then no longer match transfers by
-                        # local address; as before, reconnect from an OS port.
-                        self.client_socket.close()
-                        if local_address is None or not _should_fallback_local_port(
-                            local_address[1], e
-                        ):
-                            raise
-                        self._log(
-                            f"client port {self.client_port} is not available ({e}); "
-                            f"connecting from an OS-assigned port instead"
-                        )
-                        local_address = None
-                if self._stopped:
-                    # close() arrived while the socket was connecting: stay
-                    # closed instead of reviving the connection
-                    self.client_socket.close()
-                    self.client_socket = None
-                    return False
-                self.running = True
-                self._control_sockets.add(self.client_socket)
-                control_socket = self.client_socket
-                self.receive_thread = threading.Thread(
-                    target=self.receive_messages
-                )  # set up get msg thread
-                with self._crypto_lock:  # reset before the recv thread starts
-                    self._crypto_mode_event.clear()
-                    self._crypto_mode_ok = False
-                self.receive_thread.daemon = True
-                if self.is_enable_encrypto and self.crypto is not None:
-                    session = self._crypto_session_ensure()
-                    channel = _SecureChannel(
-                        self.client_socket,
-                        session,
-                        self._log,
-                        self._debug,
-                        send_lock=self._crypto_send_lock,
-                        on_disable=lambda: self._crypto_drop_secure(control_socket),
-                    )
-                    with self._crypto_lock:
-                        self._channels[self.client_socket] = channel
-                self.receive_thread.start()
-                if not self._crypto_negotiate_mode():
+        with self._connection_changed:
+            if self._stopped:
+                return False
+            self.running = False
+            self.client_socket = None  # only a published session belongs here
+        control_socket = None
+        connected = False
+        try:
+            while True:
+                try:
+                    control_socket = self._connect_control_socket()
+                    break
+                except (socket.timeout, ConnectionRefusedError) as exc:
+                    if not self.is_wait_server:
+                        if isinstance(exc, socket.timeout):
+                            self._log("timeout, unable to connect to server")
+                        else:
+                            self._log("connection rejected by server, please ensure the server is running")
+                        self._log_exc()
+                        return False
+                    self._log("waiting for server to start...")
+                    if not self._wait_to_retry():
+                        return False
+            if control_socket is None or not self._crypto_negotiate_mode():
+                return False
+
+            def resume():
+                if previous_resume is not None:
+                    previous_resume.join()
+                _wait_transfer_session(self, retired)
+                if self.running and self.client_socket is control_socket:
+                    self._request_resumes(control_socket=control_socket)
+
+            with self._connection_changed:
+                if self._stopped or not self.running or self.client_socket is not control_socket:
                     return False
                 if self.is_enable_encrypto and self.crypto is not None:
                     with self._crypto_lock:
                         self._crypto_decode_failures = 0  # fresh connection, fresh breaker
                     self._crypto_start_exchange()
-                self._log("connect success! type '/help' to get help.\n")
-                def resume():
-                    if previous_resume is not None:
-                        previous_resume.join()
-                    _wait_transfer_session(self, retired)
-                    self._request_resumes(control_socket=control_socket)
-
                 self._resume_thread = threading.Thread(target=resume, daemon=True)
                 self._resume_thread.start()
-                return True
-            except socket.timeout:
-                if self.is_wait_server:
-                    self._log("waiting for server to start...")
-                    pass
-                else:
-                    self._log("timeout, unable to connect to server")
-                    self._log_exc()
-                    return False
-            except ConnectionRefusedError:
-                if self.is_wait_server:
-                    self._log("waiting for server to start...")
-                    pass
-                else:
-                    self._log("connection rejected by server, please ensure the server is running")
-                    self._log_exc()
-                    return False
-            except Exception as e:
-                self._log(f"connection error: {e}")
+            self._log("connect success! type '/help' to get help.\n")
+            connected = True
+            return True
+        except Exception as exc:
+            if not (self._stopped and _is_closed_socket_error(exc)):
+                self._log(f"connection error: {exc}")
                 self._log_exc()
-                return False
-        return False  # close() won while waiting for a reconnect
+            return False
+        finally:
+            if control_socket is not None and not connected and not self._stopped:
+                self._release_client_socket(control_socket)
 
     def receive_messages(self):  # get server msg
         """Read from the server until the connection ends.
@@ -10040,11 +10072,6 @@ class TCP_Client_Base:  # TCP client class
                     break
                 if not data:
                     self._log("\nbreak the connection from server")
-                    self.running = False
-                    self._release_port_range(control_socket)
-                    # the transfers running on this session died with it: keep
-                    # them on disk for the next connect (_request_resumes)
-                    self._persist_transfer_progress()
                     break
                 buffer += data.decode("utf-8")
                 while "\n" in buffer:  # deal with multiple messages in buffer
@@ -10089,9 +10116,6 @@ class TCP_Client_Base:  # TCP client class
                     break
                 self._log("\nReset by server, connection closed")
                 self._log_exc()
-                self.running = False
-                self._release_port_range(control_socket)
-                self._persist_transfer_progress()
                 break
             except Exception as e:
                 if self.client_socket is not control_socket:
@@ -10099,10 +10123,15 @@ class TCP_Client_Base:  # TCP client class
                 if not _is_closed_socket_error(e):
                     self._log(f"\nget msg error: {e}")
                     self._log_exc()
-                self.running = False
-                self._release_port_range(control_socket)
-                self._persist_transfer_progress()
                 break
+        with self._connection_changed:
+            disconnected = self.running and self.client_socket is control_socket
+            if disconnected:
+                self.running = False
+                self._connection_changed.notify_all()
+        if disconnected:
+            self._release_port_range(control_socket)
+            self._persist_transfer_progress()
         _retire_transfer_session(self, control_socket)
 
     def send_message(self, client_socket, message, is_send_raw=False):
@@ -10793,10 +10822,12 @@ class TCP_Client_Base:  # TCP client class
             except (IndexError, ValueError):
                 peer_mode = -1
             expected = 1 if self.is_enable_encrypto else 0
-            with self._crypto_lock:
+            with self._connection_changed:
+                if self._stopped or self.client_socket is not control_socket:
+                    return
                 self._crypto_mode_ok = peer_mode == expected
-                self._crypto_mode_event.set()
-            if not self._crypto_mode_ok:
+                self._connection_changed.notify_all()
+            if peer_mode != expected:
                 self._log(
                     f"crypto: encryption mode mismatch with server "
                     f"(server={peer_mode}, client={expected}), disconnecting"
@@ -11590,11 +11621,15 @@ class TCP_Client_Base:  # TCP client class
         Returns:
             int: Number of resume requests sent.
         """
-        restored = self._load_transfer_progress()
-        if restored:
-            self._log(f"transfer reconnect: restored {restored} interrupted transfer(s)")
         if control_socket is None:
             control_socket = self.client_socket
+        with self._transfer_progress_lock:
+            # A delayed worker must not import another session's rows after retirement.
+            if not self.running or control_socket is None or self.client_socket is not control_socket:
+                return 0
+            restored = self._load_transfer_progress()
+        if restored:
+            self._log(f"transfer reconnect: restored {restored} interrupted transfer(s)")
         if not self.running or control_socket is None or self.client_socket is not control_socket:
             return 0
         if not self._wait_control_secure(control_socket):
@@ -12449,10 +12484,15 @@ class TCP_Client_Base:  # TCP client class
                                     join_receiver=self._join_receive_thread)
 
     def _retire_client(self):
-        self.running = False
-        self._stopped = True  # also cancels a connect() still in flight
-        sock = self.client_socket
+        with self._connection_changed:
+            self._stopped = True
+            self.running = False
+            candidate, self._connecting_socket = self._connecting_socket, None
+            sock = self.client_socket
+            self._connection_changed.notify_all()
         self._stop_listeners()
+        if candidate is not None:
+            self._transfer_handshakes._close_socket(candidate)
         if sock is not None:
             _retire_transfer_session(self, sock)
             try:
@@ -12486,7 +12526,7 @@ class TCP_Client_Base:  # TCP client class
             # in-flight chunk may reach a listener after this point
             receive_thread.join()
 
-    def _release_client_socket(self):
+    def _release_client_socket(self, sock=None):
         """Retire the captured control session and release its local port.
 
         An auto-reconnect binds the configured ``client_port`` again, so the
@@ -12500,7 +12540,8 @@ class TCP_Client_Base:  # TCP client class
         Shutdown wakes a reader still exiting this socket. New control reception
         starts before background recovery waits for the captured transfer owners.
         """
-        sock = self.client_socket
+        if sock is None:
+            sock = self.client_socket
         if sock is None:
             return None
         retired = _retire_transfer_session(self, sock)
@@ -12521,6 +12562,10 @@ class TCP_Client_Base:  # TCP client class
             self._encrypted_sockets.discard(sock)
             self._control_sockets.discard(sock)
         self._release_port_range(sock)
+        with self._connection_changed:
+            if self.client_socket is sock:
+                self.running = False
+                self._connection_changed.notify_all()
         return retired
 
     def start_TCP_client(self):  # start client
@@ -12549,14 +12594,16 @@ class TCP_Client_Base:  # TCP client class
                 # the second bind otherwise)
                 self._release_client_socket()
                 self._log("reconnect in 1 second...")
-                time.sleep(1)
+                if not self._wait_to_retry():
+                    return
                 continue
             try:
                 if self.is_input_command_in_console:
                     self.interactive_mode()
                 else:
-                    while self.running:
-                        time.sleep(1)
+                    with self._connection_changed:
+                        while self.running:
+                            self._connection_changed.wait(timeout=1)
             except KeyboardInterrupt:
                 self._log("\nclient shutting down...")
                 self._log_exc()
@@ -12565,4 +12612,5 @@ class TCP_Client_Base:  # TCP client class
                 return
             self._release_client_socket()
             self._log("connection lost, reconnecting in 1 second...")
-            time.sleep(1)
+            if not self._wait_to_retry():
+                return
