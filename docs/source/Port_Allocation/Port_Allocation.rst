@@ -10,13 +10,8 @@ ephemeral ports, supporting
 both **automatic** (OS‑assigned) and **manual**
 (range‑based) allocation modes.
 
-Port allocation is used primarily for file transfer
-secondary connections,
-temporary servers, and temporary clients. The design
-ensures that ports are
-allocated and released without conflicts, even when
-multiple server or client
-instances run on the same host.
+File transfers and temporary connections use these ports. Manual allocation
+records the ranges chosen by instances sharing the same local registry.
 
 For a high‑level overview of the server and client
 classes, please refer to
@@ -253,9 +248,21 @@ its range is initialised using the persistent log:
   instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
-When the server or client stops, its own entry is removed
-from the log file. If
-the list becomes empty, the log file is deleted.
+Stopping a server removes its range entry. Each client remembers **one**
+reservation: the row ID and the control socket current when it recorded that
+row. Disconnecting or replacing the matching socket releases the remembered
+row and clears the reservation. If a second client then reuses the ID, a
+late ``close()`` on the first client leaves the second client's row intact.
+When no entries remain, the log file is deleted.
+
+This is not a history of range announcements. A second numeric announcement
+can overwrite the single reservation; the current socket is not proof that
+it originated a delayed announcement.
+
+Returning one port with ``pfree(port)`` is distinct from releasing the range.
+The client does **not** wait for every borrowed port to come back before
+removing its row. The ID-reuse guarantee applies to these releases in sequence;
+it is not a guarantee of atomic allocation by simultaneous processes.
 
 .. _client-range-configuration:
 
