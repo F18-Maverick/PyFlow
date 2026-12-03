@@ -9855,6 +9855,9 @@ class TCP_Client_Base:  # TCP client class
             client_sock.bind((self.client_host, bind_port))
         else:
             bind_port = self.palloc()
+            if bind_port is None:
+                client_sock.close()
+                raise RuntimeError("No available port for temporary client")
             client_sock.bind((self.client_host, bind_port))
         client_sock.connect((server_host, server_port))
         stop_event = threading.Event()
@@ -10722,6 +10725,9 @@ class TCP_Client_Base:  # TCP client class
                     return False
                 _, _, file_server_port, _stamp = result
                 file_transfer_client_port = self.palloc()
+                if file_transfer_client_port is None:
+                    self._log("crypto: public key push cancelled while waiting for a local port")
+                    return False
                 try:
                     self.file_transfer_mode(  # public-key bytes always travel plaintext
                         self.crypto.pub_path,
@@ -11319,6 +11325,9 @@ class TCP_Client_Base:  # TCP client class
                     return False
                 _, _, file_server_port, stamp = result
                 file_transfer_client_port = self.palloc()
+                if file_transfer_client_port is None:
+                    self._log("upload cancelled while waiting for a local port")
+                    return False
                 try:
                     self.file_transfer_mode(
                         filename, self.host, file_server_port, file_transfer_client_port,
@@ -11715,6 +11724,9 @@ class TCP_Client_Base:  # TCP client class
                     return
                 _, _, port, stamp = result
                 client_port = self.palloc()
+                if client_port is None:
+                    self._log("resume: upload cancelled while waiting for a local port")
+                    return
                 try:
                     self.file_transfer_mode(
                         entry[3], self.host, port, client_port,
@@ -12008,6 +12020,9 @@ class TCP_Client_Base:  # TCP client class
                 return False
             _, fid, sport, stamp = result
             client_port = self.palloc()
+            if client_port is None:
+                self._log("forward: upload cancelled while waiting for a local port")
+                return False
             try:
                 if is_resume:
                     return self._send_file(
@@ -12085,6 +12100,9 @@ class TCP_Client_Base:  # TCP client class
             file_name (str): Value used by the operation.
         """
         file_transfer_server_port = self.palloc()
+        if file_transfer_server_port is None:
+            self._log("receive cancelled while waiting for a listener port")
+            return
         self.file_transfer_mode_recv(
             self.host,
             file_transfer_server_port,
