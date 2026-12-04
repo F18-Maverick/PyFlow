@@ -8500,9 +8500,12 @@ class TCP_Client_Base:  # TCP client class
         if os.path.exists(self.project_temp_info_dir) == False:
             os.mkdir(self.project_temp_info_dir)
         self.all_allocated_ports_list = []
-        self._port_range_lock = threading.Lock()
+        self._port_range_lock = threading.Condition()  # serializes registry I/O, never held by a borrower
         self._port_reservation = None  # (control socket, record ID), only while owned
+        self._retired_port_loans = {}  # record ID -> ports still out after disconnect
+        self._port_session = None  # closed to new loans before retiring the socket
         self.is_hand_alloc_port = None
+        self.each_client_port_range = None
         self._transfer_handshakes = _TransferHandshakeRegistry()
         self.client_ports_list = []
         self.client_port = client_port
@@ -9510,48 +9513,66 @@ class TCP_Client_Base:  # TCP client class
         self._log("control channel not framed yet; transfer control was not sent")
         return False
 
-    def _alloc_port(self, port_add_step, port_range_num):
-        """Reserve this client's port range under the cross-process lock.
+    def _port_session_live(self, control_socket):
+        # Called under _connection_changed; a replacement cannot satisfy an old wait.
+        return (control_socket is not None and self._port_session is control_socket
+                and self.client_socket is control_socket and self.running and not self._stopped)
 
-        No-op until the server assigns a range (see ``/client_alloc_port_range``).
-
-        Args:
-            port_add_step (int): Step between candidate ports.
-            port_range_num (int): Number of ports per step.
-        """
-        with self._port_range_lock:
-            if self._stopped or not self.is_hand_alloc_port:
-                return
-            while self._is_client_port_temp_info_file_locked():
-                time.sleep(0.1)
-            self._client_port_temp_info_file_lock()
+    def _alloc_port(self, control_socket, port_add_step, port_range_num):
+        """Wait off the reader for a complete local range for this particular socket."""
+        try:
+            if os.path.exists(os.path.join(self.project_temp_info_dir, "server_port_info.log")):
+                self._log("Warning: server port info file exists, means the server has already allocated a port, may cause port conflict!")
+            with self._port_range_lock:
+                while True:
+                    with self._connection_changed:
+                        if not self._port_session_live(control_socket):
+                            return
+                    if not self._is_client_port_temp_info_file_locked():
+                        self._client_port_temp_info_file_lock()
+                        try:
+                            if self._hand_alloc_port(control_socket, port_add_step, port_range_num):
+                                return
+                        finally:
+                            self._client_port_temp_info_file_unlock()
+                    # Local returns/retirement notify; other processes only change the file.
+                    self._port_range_lock.wait(timeout=0.1)
+        except Exception:
+            # A registry error used to end this reader. Wake that socket only;
+            # its normal disconnect path cancels borrowers and persists progress.
+            self._log("could not register client port range")
+            self._log_exc()
             try:
-                self._hand_alloc_port(port_add_step, port_range_num)
-            finally:
-                # a failing allocation must not leave the lock behind: every
-                # later instance would wait for it forever
-                self._client_port_temp_info_file_unlock()
+                control_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # already retired
 
-    def _free_port(self):
-        """Release this client's reserved port range.
+    def _free_port(self, record_id):
+        """Unregister an empty range under the existing file-lock protocol."""
+        while self._is_client_port_temp_info_file_locked():
+            time.sleep(0.1)
+        self._client_port_temp_info_file_lock()
+        try:
+            self._hand_free_port(record_id)
+        finally:
+            self._client_port_temp_info_file_unlock()
+        self._port_range_lock.notify_all()
 
-        No-op unless a range was assigned (``is_hand_alloc_port`` True).
-        """
-        self._release_port_range()
-
-    def _release_port_range(self, control_socket=None):
+    def _release_port_range(self, control_socket):
         with self._port_range_lock:
-            reservation = self._port_reservation
-            if reservation is None or (control_socket is not None
-                                       and reservation[0] is not control_socket):
-                return
-            while self._is_client_port_temp_info_file_locked():
-                time.sleep(0.1)
-            self._client_port_temp_info_file_lock()
-            try:
-                self._hand_free_port()
-            finally:
-                self._client_port_temp_info_file_unlock()
+            self._port_range_lock.notify_all()  # cancel any pending registration
+            with self._connection_changed:
+                reservation = self._port_reservation
+                if reservation is None or reservation[0] is not control_socket:
+                    return
+                if self.all_allocated_ports_list:
+                    self._retired_port_loans[reservation[1]] = self.all_allocated_ports_list
+                    self.all_allocated_ports_list = []
+                    self._port_reservation = None
+                    return
+            self._free_port(reservation[1])
+            with self._connection_changed:
+                self._port_reservation = None
 
     def _client_port_temp_info_file_lock(self):
         """Create the lock file that reserves the client port range for this process."""
@@ -9574,100 +9595,60 @@ class TCP_Client_Base:  # TCP client class
         if os.path.exists(self.client_port_lock_file):
             os.remove(self.client_port_lock_file)
 
-    def _hand_alloc_port(self, port_add_step, port_range_num):
-        """Allocate the next free client port range and record it on disk.
-
-        ``port`` is moved past the ranges already recorded by other clients on this
-        host, so each instance ends up with a range of its own.
-
-        Args:
-            port_add_step (int): Step between candidate ports.
-            port_range_num (int): Number of ports per step.
-
-        Raises:
-            OSError: If the client port info file cannot be read or written.
-        """
+    def _hand_alloc_port(self, control_socket, port_add_step, port_range_num):
+        """Record a complete local range. Return False while no gap fits."""
         self.port_temp_info_path = os.path.join(self.project_temp_info_dir, "clients_port_info.log")
-        server_port_temp_info_file_path = os.path.join(
-            self.project_temp_info_dir, "server_port_info.log"
-        )
-        if os.path.exists(server_port_temp_info_file_path) == True:
-            self._log(
-                "Warning: server port info file exists, means the server has already allocated a port, may cause port conflict!"
-            )
-        self.port_add_step = port_add_step
-        self.port_range_num = port_range_num
-        self.add_latest_port = self.port + 1
-        self.minus_latest_port = self.port
-        self.alloc_add_port_lock = threading.Lock()
-        self.alloc_minus_port_lock = threading.Lock()
-        if os.path.exists(self.port_temp_info_path) == False:
-            self.client_num = 0
-            self.client_port_info = []
-            self.min_port = self.port - self.port_add_step * self.port_range_num
-            self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
-            each_client_info = {
-                "client_id": self.client_num,
-                "host": self.host,
-                "port": self.port,
-                "min_port": self.min_port,
-                "max_port": self.max_port,
-                "is_running": True,
-                "pid": os.getpid(),  # the sweep reclaims the range once it is gone
-                "started_at": time.time(),
-            }
-            self.client_port_info.append(each_client_info)
-            with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
-                f.write(str(self.client_port_info))
-        else:
+        if os.path.exists(self.port_temp_info_path):
             with open(self.port_temp_info_path, "r", encoding="utf-8") as f:
-                self.client_port_info = ast.literal_eval(f.read())
-            # drop the entries whose owning process is gone (see the server twin)
-            self.client_port_info = [
-                entry for entry in self.client_port_info if not _port_record_stale(entry)
-            ]
-            if not self.client_port_info:  # nobody holds a range: start over
-                os.remove(self.port_temp_info_path)
-                self._hand_alloc_port(port_add_step, port_range_num)
-                return
-            self.client_num = self.client_port_info[len(self.client_port_info) - 1]["client_id"] + 1
-            auto_port_add = (
-                self.client_port_info[len(self.client_port_info) - 1]["max_port"]
-                + self.port_add_step * self.port_range_num
-                + 1
-            )
-            auto_port_minus = (
-                self.client_port_info[len(self.client_port_info) - 1]["min_port"]
-                - self.port_add_step * self.port_range_num
-                - 1
-            )
-            if self.port > auto_port_minus and self.port < auto_port_add:
-                self.port = auto_port_add
-            self.min_port = self.port - self.port_add_step * self.port_range_num
-            self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
-            each_client_info = {
-                "client_id": self.client_num,
-                "host": self.host,
-                "port": self.port,
-                "min_port": self.min_port,
-                "max_port": self.max_port,
-                # the client is connected while it holds the range: _hand_free_port()
-                # drops the entry on disconnect, and the pid lets a later
-                # instance reclaim the range of one that was killed
-                "is_running": True,
-                "pid": os.getpid(),
-                "started_at": time.time(),
-            }
-            self.client_port_info.append(each_client_info)
-            with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
-                f.write(str(self.client_port_info))
-        self._port_reservation = (self.client_socket, self.client_num)
+                entries = [entry for entry in ast.literal_eval(f.read()) if not _port_record_stale(entry)]
+        else:
+            entries = []
 
-    def _hand_free_port(self):
-        """Drop this client's entry from the on-disk port range record."""
-        if self._port_reservation is None:
-            return
-        self.port_temp_info_path = os.path.join(self.project_temp_info_dir, "clients_port_info.log")
+        radius = port_add_step * port_range_num
+        span = 2 * radius + 1  # inclusive [base - radius, base + 1 + radius]
+        if port_add_step <= 0:
+            raise ValueError("port_add_step must be positive for manual allocation")
+        if span > 65534:
+            return False
+        by_port = sorted(entries, key=lambda entry: entry["min_port"])
+        # Prefer the configured base, then search above it, wrapping to lower gaps.
+        preferred = max(1, min(self.port - radius, 65535 - span))
+        for low in (preferred, 1):
+            for entry in by_port:
+                if low + span < entry["min_port"]:
+                    break
+                low = max(low, entry["max_port"] + 1)
+            if low + span <= 65535:
+                break
+        else:
+            return False
+
+        record_id = max((entry["client_id"] for entry in entries), default=-1) + 1
+        base = low + radius
+        entries.append({
+            "client_id": record_id, "host": self.host, "port": base,
+            "min_port": low, "max_port": low + span, "is_running": True,
+            "pid": os.getpid(), "started_at": time.time(),
+        })
+        with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
+            f.write(str(entries))
+        with self._connection_changed:
+            if self._port_session_live(control_socket):
+                self.client_port_info = entries
+                self.client_num = record_id
+                self.port_range_num = port_range_num
+                self._port_base = self.minus_latest_port = base
+                self.add_latest_port = base + 1
+                self.min_port, self.max_port = low, low + span
+                self._port_reservation = (control_socket, record_id)
+                self._connection_changed.notify_all()
+                return True
+        # Retirement won during I/O. Undo only this write, under the same file lock.
+        self._hand_free_port(record_id)
+        return True
+
+    def _hand_free_port(self, record_id):
+        """Drop the specified registration, not the current session's mutable ID."""
         if os.path.exists(self.port_temp_info_path):
             with open(self.port_temp_info_path, "r", encoding="utf-8") as f:
                 self.client_port_info = ast.literal_eval(f.read())
@@ -9676,31 +9657,36 @@ class TCP_Client_Base:  # TCP client class
             # shrinking list would make the next index run past its end
             self.client_port_info = [
                 entry for entry in self.client_port_info
-                if entry["client_id"] != self._port_reservation[1]
+                if entry["client_id"] != record_id
             ]
             if len(self.client_port_info) == 0:
                 os.remove(self.port_temp_info_path)
             else:
                 with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                     f.write(str(self.client_port_info))
-        self._port_reservation = None
 
     def palloc(self):
-        """Allocate a port, waiting until one is free.
+        """Borrow from the current session; wait for its policy, range or a free port.
 
-        Returns:
-            int: Allocated port, or 0 when no allocation range was assigned.
+        Returns 0 only for NO_LIMIT, or None if this session ends. Calling before
+        the first connection raises RuntimeError. Do not block a synchronous listener.
         """
-        alloc_port = 0
-        while True:
-            alloc_port = self._file_palloc()
-            if alloc_port is not None:
-                return alloc_port
-            alloc_port = self._spy_palloc()
-            if alloc_port is not None:
-                return alloc_port
-            # both directions are exhausted: wait for a port to come back
-            time.sleep(0.1)
+        with self._connection_changed:
+            if self.client_socket is None and self.receive_thread is None and not self._stopped:
+                raise RuntimeError("Connect the client before allocating a port")
+            control_socket = self.client_socket
+            while self._port_session_live(control_socket):
+                if self.is_hand_alloc_port is False:
+                    return 0
+                if self._port_reservation is not None and self._port_reservation[0] is control_socket:
+                    port = self._file_palloc()
+                    if port is None:
+                        port = self._spy_palloc()
+                    if port is not None:
+                        self.all_allocated_ports_list.append(port)
+                        return port
+                self._connection_changed.wait()
+            return None
 
     def pfree(self, port):
         """Release a port obtained from `palloc`.
@@ -9708,86 +9694,50 @@ class TCP_Client_Base:  # TCP client class
         Args:
             port (int): Port to release.
         """
-        self._file_pfree(port)
-        self._spy_pfree(port)
+        if not port:  # OS-assigned or cancelled: never a loan
+            return
+        with self._connection_changed:
+            if port in self.all_allocated_ports_list:
+                self.all_allocated_ports_list.remove(port)
+                if port > self._port_base:
+                    self._file_pfree(port)
+                else:
+                    self._spy_pfree(port)
+                self._connection_changed.notify_all()
+                return
+        with self._port_range_lock:
+            for record_id, outstanding in self._retired_port_loans.items():
+                if port in outstanding:
+                    if len(outstanding) > 1:
+                        outstanding.remove(port)
+                    else:
+                        self._free_port(record_id)
+                        del self._retired_port_loans[record_id]
+                    return
 
     def _file_palloc(self):
-        """Allocate the next port above the base, or the first free one in range.
-
-        Returns:
-            int: Allocated port; None when the upward range is exhausted; 0 when no
-                allocation range was assigned.
-        """
-        if self.is_hand_alloc_port:
-            with self.alloc_add_port_lock:
-                if self.add_latest_port + self.port_add_step > self.max_port:
-                    for step in range(self.port + 1, self.max_port, self.port_add_step):
-                        if step in self.all_allocated_ports_list:
-                            pass
-                        else:
-                            allocated_port = step
-                            self.all_allocated_ports_list.append(allocated_port)
-                            return allocated_port
-                    return None
-                self.add_latest_port += self.port_add_step
-                self.all_allocated_ports_list.append(self.add_latest_port)
+        """Select above this session's local base under _connection_changed."""
+        if self.add_latest_port + self.port_add_step <= self.max_port:
+            self.add_latest_port += self.port_add_step
+            if self.add_latest_port not in self.all_allocated_ports_list:
                 return self.add_latest_port
-        else:
-            return 0
+        return next((port for port in range(self._port_base + 1, self.max_port + 1, self.port_add_step)
+                     if port not in self.all_allocated_ports_list), None)
 
     def _file_pfree(self, port):
-        """Release a port obtained from `_file_palloc` and step the cursor back.
-
-        Args:
-            port (int): Port to release. Ignored when allocation is disabled.
-        """
-        if self.is_hand_alloc_port:
-            with self.alloc_add_port_lock:
-                if port in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.remove(port)
-                    self._debug("releasing file transfer port, current latest port:", port)
-                self.add_latest_port -= self.port_add_step
-        else:
-            pass
+        self.add_latest_port = max(self._port_base + 1, min(self.add_latest_port, port - self.port_add_step))
 
     def _spy_palloc(self):
-        """Allocate the next port below the base, or the first free one in range.
-
-        Returns:
-            int: Allocated port; None when the downward range is exhausted; 0 when
-                no allocation range was assigned.
-        """
-        if self.is_hand_alloc_port:
-            with self.alloc_minus_port_lock:
-                if self.minus_latest_port - self.port_add_step < self.min_port:
-                    for step in range(self.port, self.min_port, -self.port_add_step):
-                        if step in self.all_allocated_ports_list:
-                            pass
-                        else:
-                            allocated_port = step
-                            self.all_allocated_ports_list.append(allocated_port)
-                            return allocated_port
-                    return None
-                self.minus_latest_port -= self.port_add_step
-                self.all_allocated_ports_list.append(self.minus_latest_port)
+        """Select below this session's local base under _connection_changed."""
+        if self.minus_latest_port - self.port_add_step >= self.min_port:
+            self.minus_latest_port -= self.port_add_step
+            if self.minus_latest_port not in self.all_allocated_ports_list:
                 return self.minus_latest_port
-        else:
-            return 0
+        return next((port for port in range(self._port_base, self.min_port - 1, -self.port_add_step)
+                     if port not in self.all_allocated_ports_list), None)
 
     def _spy_pfree(self, port):
-        """Release a port obtained from `_spy_palloc` and step the cursor back.
-
-        Args:
-            port (int): Port to release. Ignored when allocation is disabled.
-        """
-        if self.is_hand_alloc_port:
-            with self.alloc_minus_port_lock:
-                if port in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.remove(port)
-                    self._debug("releasing file transfer port, current latest port:", port)
-                self.minus_latest_port += self.port_add_step
-        else:
-            pass
+        self.minus_latest_port = min(self._port_base, max(self.minus_latest_port, port + self.port_add_step))
 
     def create_temporary_server(self, handler, port=None, max_connections=1):
         """Start a temporary listener for a side channel (not the main protocol).
@@ -9948,6 +9898,9 @@ class TCP_Client_Base:  # TCP client class
                 self._channels[sock] = channel
         self._crypto_mode_ok = None
         self.local_address = local_address
+        self.is_hand_alloc_port = None
+        self.each_client_port_range = None
+        self._port_session = sock
         self.client_socket = sock
         self._control_sockets.add(sock)
         self.receive_thread = reader
@@ -10841,16 +10794,30 @@ class TCP_Client_Base:  # TCP client class
                 self.close()
             return
         if command.lower().split(" ")[0] == "/client_alloc_port_range":
-            if command.lower().split(" ")[1] == "no_limit":
-                self.is_hand_alloc_port = False
+            parts = command.split()
+            try:
+                count = None if parts[1].lower() == "no_limit" else int(parts[1])
+                if len(parts) != 2 or (count is not None and count <= 0):
+                    raise ValueError
+            except (IndexError, ValueError):
+                self._log("ignoring invalid client port range announcement")
+                return
+            with self._connection_changed:
+                if not self._port_session_live(control_socket):
+                    return
+                if self.is_hand_alloc_port is not None:
+                    if self.each_client_port_range != count:
+                        self._log("ignoring conflicting client port range announcement; keeping first policy")
+                    return
+                self.each_client_port_range = count
+                self.is_hand_alloc_port = count is not None
+                self._connection_changed.notify_all()
+            if count is None:
                 self._log("server has no limit on client port allocation")
             else:
-                self.is_hand_alloc_port = True
-                self.each_client_port_range = int(command.split(" ")[1])
-                self._alloc_port(self.port_add_step, self.each_client_port_range)
-                self._log(
-                    f"server allocated port range for each client: {self.each_client_port_range}"
-                )
+                threading.Thread(target=self._alloc_port, args=(control_socket, self.port_add_step, count),
+                                 daemon=True).start()
+                self._log(f"server allocated port range for each client: {count}")
         elif shlex.split(command.lower())[0] == "/server_file_transfer_port":
             announcement = _parse_transfer_port_announcement(command)
             if announcement is not None:
@@ -12528,7 +12495,7 @@ class TCP_Client_Base:  # TCP client class
             self._crypto_session = None
         if sock is not None:
             sock.close()
-        self._free_port()
+        self._release_port_range(sock)
         # transfers still in flight are kept on disk for the next connect
         self._persist_transfer_progress()
         self._log("connection closed")
@@ -12562,6 +12529,10 @@ class TCP_Client_Base:  # TCP client class
             sock = self.client_socket
         if sock is None:
             return None
+        with self._connection_changed:
+            if self._port_session is sock:
+                self._port_session = None
+                self._connection_changed.notify_all()
         retired = _retire_transfer_session(self, sock)
         try:
             sock.shutdown(socket.SHUT_RDWR)
