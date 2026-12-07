@@ -51,6 +51,7 @@ import json
 import stat
 import weakref
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from . import rsa_crypto
 from datetime import datetime
@@ -8504,6 +8505,7 @@ class TCP_Client_Base:  # TCP client class
         self._port_reservation = None  # (control socket, record ID), only while owned
         self._retired_port_loans = {}  # record ID -> ports still out after disconnect
         self._port_session = None  # closed to new loans before retiring the socket
+        self._transfer_origin = ContextVar("pyflow_transfer_origin")
         self.is_hand_alloc_port = None
         self.each_client_port_range = None
         self._transfer_handshakes = _TransferHandshakeRegistry()
@@ -9665,6 +9667,14 @@ class TCP_Client_Base:  # TCP client class
                 with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                     f.write(str(self.client_port_info))
 
+    def _run_on_transfer_session(self, control_socket, operation, *args):
+        """Carry the submitting socket through public worker and allocator hooks."""
+        token = self._transfer_origin.set(control_socket)
+        try:
+            return operation(*args)
+        finally:
+            self._transfer_origin.reset(token)
+
     def palloc(self):
         """Borrow from the current session; wait for its policy, range or a free port.
 
@@ -9674,7 +9684,7 @@ class TCP_Client_Base:  # TCP client class
         with self._connection_changed:
             if self.client_socket is None and self.receive_thread is None and not self._stopped:
                 raise RuntimeError("Connect the client before allocating a port")
-            control_socket = self.client_socket
+            control_socket = self._transfer_origin.get(self.client_socket)
             while self._port_session_live(control_socket):
                 if self.is_hand_alloc_port is False:
                     return 0
@@ -10531,7 +10541,7 @@ class TCP_Client_Base:  # TCP client class
             except Exception:
                 pass
 
-    def _crypto_on_server_hello(self, server_nonce, force):
+    def _crypto_on_server_hello(self, server_nonce, force, control_socket):
         """Server initiated the handshake (re-exchange after a decode
 
         failure): record its session nonce, ack that we need its key
@@ -10540,6 +10550,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             server_nonce (object): Value used by the operation.
             force (bool): Value used by the operation.
+            control_socket (socket.socket): Session that sent the hello.
         """
         with self._crypto_lock:
             self._crypto_force = force
@@ -10552,8 +10563,8 @@ class TCP_Client_Base:  # TCP client class
         if session is not None:
             session.reset_ecdh()  # a re-exchange is a fresh session key
         ack = f"/crypto_key_exchange_ack {my_nonce} 1 {1 if force else 0}"
-        self.send_message(self.client_socket, ack, is_send_raw=True)
-        self._crypto_after_ack("1" if force else "0", force)
+        self.send_message(control_socket, ack, is_send_raw=True)
+        self._crypto_after_ack("1" if force else "0", force, control_socket)
 
     def _crypto_try_flip(self):
         """Flip to framed encryption only when the server key passed the
@@ -10593,7 +10604,7 @@ class TCP_Client_Base:  # TCP client class
         """
         return secrets.token_hex(16)
 
-    def _crypto_after_ack(self, server_needs, force):
+    def _crypto_after_ack(self, server_needs, force, control_socket):
         """Server replied to our hello: push our key and request the
 
         server's key (if it needs us to), then signal the exchange
@@ -10603,13 +10614,14 @@ class TCP_Client_Base:  # TCP client class
         Args:
             server_needs (object): Value used by the operation.
             force (bool): Value used by the operation.
+            control_socket (socket.socket): Session requesting the key transfer.
         """
         with self._crypto_lock:
             gen = self._crypto_handshake_gen
             need_push = force or server_needs == "1"
             push_thread = None
             if need_push:
-                push_thread = threading.Thread(target=self._crypto_push_pub_key, daemon=True)
+                push_thread = threading.Thread(target=self._crypto_push_pub_key, args=(control_socket,), daemon=True)
                 push_thread.start()
             if not self._crypto_requested_server_pub:
                 self._crypto_requested_server_pub = True
@@ -10617,7 +10629,7 @@ class TCP_Client_Base:  # TCP client class
             else:
                 request_pub = False
         if request_pub:
-            self.send_message(self.client_socket, "/crypto_pub_key_request", is_send_raw=True)
+            self.send_message(control_socket, "/crypto_pub_key_request", is_send_raw=True)
 
         def _wait_done():
             """Handle the operation."""
@@ -10639,7 +10651,7 @@ class TCP_Client_Base:  # TCP client class
             if stale:
                 return
             try:
-                self.send_message(self.client_socket, "/crypto_ready", is_send_raw=True)
+                self.send_message(control_socket, "/crypto_ready", is_send_raw=True)
             except OSError:
                 pass  # connection already closed (reject/breaker): nothing to announce
             with self._crypto_lock:
@@ -10649,7 +10661,7 @@ class TCP_Client_Base:  # TCP client class
         with self._crypto_lock:
             self._crypto_ack_event.set()
 
-    def _crypto_push_pub_key(self):
+    def _crypto_push_pub_key(self, control_socket):
         """Push our public key file to the server via the file-transfer
 
         mechanism (client is the sender).
@@ -10657,7 +10669,6 @@ class TCP_Client_Base:  # TCP client class
         Returns:
             bool: Result produced by the operation.
         """
-        control_socket = self.client_socket
         while (
             True
         ):  # serialise pushes: wait for a concurrent push (double handshake) instead of skipping it
@@ -10677,7 +10688,7 @@ class TCP_Client_Base:  # TCP client class
                     self._log("crypto: transfer port waiting timeout, public key push failed")
                     return False
                 _, _, file_server_port, _stamp = result
-                file_transfer_client_port = self.palloc()
+                file_transfer_client_port = self._run_on_transfer_session(control_socket, self.palloc)
                 if file_transfer_client_port is None:
                     self._log("crypto: public key push cancelled while waiting for a local port")
                     return False
@@ -10831,7 +10842,7 @@ class TCP_Client_Base:  # TCP client class
             parts = command.split(" ")
             server_nonce = parts[1] if len(parts) > 1 else ""
             force = len(parts) > 2 and parts[2] == "1"
-            self._crypto_on_server_hello(server_nonce, force)
+            self._crypto_on_server_hello(server_nonce, force, control_socket)
         elif (
             self.is_enable_encrypto
             and self.crypto is not None
@@ -10844,7 +10855,7 @@ class TCP_Client_Base:  # TCP client class
                 self._crypto_server_nonce = parts[1]
             server_needs = parts[2]
             force = len(parts) > 3 and parts[3] == "1"
-            self._crypto_after_ack(server_needs, force)
+            self._crypto_after_ack(server_needs, force, control_socket)
         elif (
             self.is_enable_encrypto
             and self.crypto is not None
@@ -10864,7 +10875,7 @@ class TCP_Client_Base:  # TCP client class
                 self._debug("crypto: ignoring /crypto_pub_key outside a handshake")
                 return
             self.file_transfer_client_recv_server_start_thread(  # server pushes its key file; the receive hook TOFU-checks it
-                client_id, self.client_socket, command
+                client_id, control_socket, command
             )
         elif (
             self.is_enable_encrypto
@@ -10896,11 +10907,11 @@ class TCP_Client_Base:  # TCP client class
                     self._log("crypto: rejected the server ECDH key")
         elif shlex.split(command.lower())[0] == "/file":
             self.file_transfer_client_recv_server_start_thread(
-                client_id, self.client_socket, command
+                client_id, control_socket, command
             )
         elif shlex.split(command.lower())[0] == "/file_folder":
             self.file_folder_transfer_client_recv_server_start_thread(
-                command, client_id, self.client_socket
+                command, client_id, control_socket
             )
         elif shlex.split(command.lower())[0] == RESUME_LINE:
             parsed = parse_resume_command(command)
@@ -11111,6 +11122,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
+        control_socket = self._transfer_origin.get(self.client_socket)
         transfer_folder_file_list = shlex.split(message)[1:]
         destination_path = None
         if len(transfer_folder_file_list) >= 2 and not os.path.isdir(transfer_folder_file_list[-1]):
@@ -11120,8 +11132,8 @@ class TCP_Client_Base:  # TCP client class
             if destination_path:
                 command += " {}".format(shlex.quote(destination_path))
             folder_file_transfer_client_recv_client_start_thread = threading.Thread(
-                target=self.folder_file_transfer_client_recv_client_start,
-                args=(command,),
+                target=self._run_on_transfer_session,
+                args=(control_socket, self.folder_file_transfer_client_recv_client_start, command),
                 daemon=True,
             )
             folder_file_transfer_client_recv_client_start_thread.start()
@@ -11132,6 +11144,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
+        control_socket = self._transfer_origin.get(self.client_socket)
         command_part = shlex.split(message)
         folder_path = command_part[1]
         destination_path = command_part[2] if len(command_part) >= 3 else None
@@ -11175,14 +11188,13 @@ class TCP_Client_Base:  # TCP client class
                     each_file_transfer_command_message += " {}".format(
                         shlex.quote(destination_path)
                     )
-                self.file_transfer_client_recv_client_start_thread(
-                    each_file_transfer_command_message, abspath
-                )
+                self._run_on_transfer_session(control_socket, self.file_transfer_client_recv_client_start_thread,
+                                              each_file_transfer_command_message, abspath)
                 self._log(f"start to send folder command: {each_file_transfer_command_message}")
             else:
                 if destination_path:
                     folder_transfer_command_message += " {}".format(shlex.quote(destination_path))
-                self.send_message(self.client_socket, folder_transfer_command_message.strip())
+                self.send_message(control_socket, folder_transfer_command_message.strip())
                 self._log(f"start to send folder command: {folder_transfer_command_message}")
 
         def start_file_transfer_with_limit(rel_dir, file, root):
@@ -11201,7 +11213,7 @@ class TCP_Client_Base:  # TCP client class
                 """Handle the operation."""
                 self.file_semaphore.acquire()
                 try:
-                    self.file_transfer_client_recv_client_start(cmd, root)
+                    self._run_on_transfer_session(control_socket, self.file_transfer_client_recv_client_start, cmd, root)
                 finally:
                     self.file_semaphore.release()
 
@@ -11231,6 +11243,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
+        control_socket = self._transfer_origin.get(self.client_socket)
         file_list = shlex.split(message)[1:]
         destination_path = None
         if len(file_list) >= 2 and not os.path.isfile(file_list[-1]):
@@ -11245,7 +11258,7 @@ class TCP_Client_Base:  # TCP client class
                 # thread start, so max_thread_num really caps concurrency
                 self.file_semaphore.acquire()
                 try:
-                    self.file_transfer_client_recv_client_start(cmd, None)
+                    self._run_on_transfer_session(control_socket, self.file_transfer_client_recv_client_start, cmd, None)
                 finally:
                     self.file_semaphore.release()
 
@@ -11259,9 +11272,10 @@ class TCP_Client_Base:  # TCP client class
             message (object): Value used by the operation.
             file_folder_abspath (str): Value used by the operation.
         """
+        control_socket = self._transfer_origin.get(self.client_socket)
         file_transfer_client_recv_client_start_thread = threading.Thread(
-            target=self.file_transfer_client_recv_client_start,
-            args=(message, file_folder_abspath),
+            target=self._run_on_transfer_session,
+            args=(control_socket, self.file_transfer_client_recv_client_start, message, file_folder_abspath),
             daemon=True,
         )
         file_transfer_client_recv_client_start_thread.start()
@@ -11273,9 +11287,12 @@ class TCP_Client_Base:  # TCP client class
             message (object): Value used by the operation.
             file_folder_abspath (str): Value used by the operation.
         """
+        control_socket = self._transfer_origin.get(self.client_socket)
+        if control_socket is None or not self.running or self.client_socket is not control_socket:
+            self._log("upload cancelled; original control session ended")
+            return False
         client_id = self._fid_alloc.alloc(receiver=(self.host, self.port))
         peer = (self.host, self.port)
-        control_socket = self.client_socket
         try:
             if shlex.split(message.lower())[0] == "/file_folder":
                 filename = os.path.join(file_folder_abspath, shlex.split(message)[2])
@@ -11291,7 +11308,7 @@ class TCP_Client_Base:  # TCP client class
                     self._log("ErrorWhileReceiveFileServerPort: transfer port waiting timeout, file sending failed")
                     return False
                 _, _, file_server_port, stamp = result
-                file_transfer_client_port = self.palloc()
+                file_transfer_client_port = self._run_on_transfer_session(control_socket, self.palloc)
                 if file_transfer_client_port is None:
                     self._log("upload cancelled while waiting for a local port")
                     return False
@@ -11690,7 +11707,7 @@ class TCP_Client_Base:  # TCP client class
                     self._log(f"resume: server did not announce a transfer port for {fid}")
                     return
                 _, _, port, stamp = result
-                client_port = self.palloc()
+                client_port = self._run_on_transfer_session(control_socket, self.palloc)
                 if client_port is None:
                     self._log("resume: upload cancelled while waiting for a local port")
                     return
@@ -11780,16 +11797,15 @@ class TCP_Client_Base:  # TCP client class
 
     def _forward_console(self, message, *, folder_mode):
         # Capture at submission, not when the background driver gets to run.
-        control_socket = None
-        if self.is_forward_one_to_one:
-            control_socket = self.client_socket
-            if not self._forward_session_live(control_socket):
-                self._log("forward: cancelled; no active control session")
-                return
+        control_socket = self.client_socket
+        one_to_one = self.is_forward_one_to_one
+        if not self._forward_session_live(control_socket):
+            self._log("forward: cancelled; no active control session")
+            return
         items, addrs, destination = self._forward_parse_command(shlex.split(message)[1:])
         valid = []
         accepts = os.path.isdir if folder_mode else os.path.isfile
-        cwd = os.getcwd() if control_socket is not None else None
+        cwd = os.getcwd() if one_to_one else None
         for path in items:
             if accepts(path):
                 valid.append(os.path.join(cwd, path) if cwd is not None else path)
@@ -11801,7 +11817,7 @@ class TCP_Client_Base:  # TCP client class
             self._log("forward: no target clients given")
             return
         threading.Thread(target=self._forward_driver, daemon=True,
-                         args=(valid, addrs, folder_mode, destination, control_socket)).start()
+                         args=(valid, addrs, folder_mode, destination, control_socket, one_to_one)).start()
 
     def _forward_entries(self, paths, folder_mode):
         for path in paths:
@@ -11830,11 +11846,11 @@ class TCP_Client_Base:  # TCP client class
         self._log("forward: cancelled pending sends; original control session ended")
         return False
 
-    def _forward_driver(self, items, addrs, folder_mode, destination, control_socket):
+    def _forward_driver(self, items, addrs, folder_mode, destination, control_socket, one_to_one):
         try:
-            if control_socket is None:  # Legacy: one shared upload per entry.
+            if not one_to_one:  # One shared upload per entry.
                 for entry in self._forward_entries(items, folder_mode):
-                    self._forward_one(*entry, addrs, destination)
+                    self._forward_one(*entry, addrs, destination, control_socket=control_socket)
                 return
 
             targets = tuple(dict.fromkeys(self._forward_targets(addrs, control_socket)))
@@ -11986,7 +12002,7 @@ class TCP_Client_Base:  # TCP client class
                 self._log(f"forward: server changed upstream fid for {fname}")
                 return False
             _, fid, sport, stamp = result
-            client_port = self.palloc()
+            client_port = self._run_on_transfer_session(control_socket, self.palloc)
             if client_port is None:
                 self._log("forward: upload cancelled while waiting for a local port")
                 return False
@@ -12066,7 +12082,7 @@ class TCP_Client_Base:  # TCP client class
             new_save_path (str): Value used by the operation.
             file_name (str): Value used by the operation.
         """
-        file_transfer_server_port = self.palloc()
+        file_transfer_server_port = self._run_on_transfer_session(client_socket, self.palloc)
         if file_transfer_server_port is None:
             self._log("receive cancelled while waiting for a listener port")
             return
