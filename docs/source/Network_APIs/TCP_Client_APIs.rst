@@ -1026,7 +1026,9 @@ a registry read fails), its borrowers get that exception, not ``None``. If a
 registered range becomes entirely privileged, borrowers get ``PermissionError``.
 Both errors retire the affected connection; neither changes the policy of a new one.
 
-Submitted transfers keep their original session when borrowing.
+Submitted transfers keep their original session when borrowing. A new thread
+started by a listener for independent work uses the current connection when
+it calls ``palloc()``; it does not inherit the old transfer's session.
 
 .. code-block:: python
 

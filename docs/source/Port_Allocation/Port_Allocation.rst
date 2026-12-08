@@ -370,7 +370,9 @@ The failed connection is shut down; a new session does not inherit the error.
 Automatic redial after a registration or privilege error still requires the
 client's auto-reconnect loop to be enabled.
 
-A submitted transfer borrows on the connection it was submitted on.
+A submitted transfer borrows on the connection it was submitted on. An
+independent thread started by a listener and calling ``palloc()`` directly
+uses the connection current at the time of its call, not the listener's old session.
 
 If you override ``palloc()`` to supply a fixed number from your own pool without
 borrowing it from the client registry, PyFlow treats it as a fixed port. Your
