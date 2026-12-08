@@ -349,6 +349,8 @@ reader: the reader must be free to process the announcement or disconnect.
 
 Ordinary loss of that session cancels a pending borrow (``None``).
 
+A submitted transfer borrows on the connection it was submitted on.
+
 .. _port-allocation-api-summary:
 
 Public API Summary

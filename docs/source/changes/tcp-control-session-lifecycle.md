@@ -27,5 +27,6 @@ See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to
 - **Allocation API (`f3a15be`).** On both endpoints, use `palloc()` and `pfree(port)` instead of the old directional helpers. Range registration and registry locks are managed by the library, not by extension code.
 - **Cancelled borrows (`e22db00`).** A Client file transfer, resume, forward or public-key push that gets `None` instead of a local port does not bind, connect or return that number. A temporary outbound connection closes its pending socket and raises `RuntimeError`. Zero still requests an OS port.
 - **Range ownership (`ce7d77e`).** On a new Client, `palloc()` before `connect()` raises `RuntimeError`. Each connection waits for its own first valid policy. In manual mode it may wait for an entire free range or a free port within it. On disconnect, outstanding loans keep their original range registered until the last return. Moving the local range does not change the remote server address.
+- **Submitted transfers (`36d3d25`).** File and folder workers, forwarding, resumes and public-key transfers borrow on their originating control connection, not on whichever connection happens to be current when a worker runs.
 
 See the [port allocation guide](../Port_Allocation/Port_Allocation.rst) and the [Client API](../Network_APIs/TCP_Client_APIs.rst).

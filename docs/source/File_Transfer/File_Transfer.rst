@@ -227,8 +227,8 @@ Its logic is as follows:
    ``/server_file_transfer_port <port> <fid> <stamp>``. Only the matching
    control socket and FID can deliver the port and stamp; there is no port cache.
 4. Obtain a local port for the outgoing file transfer socket by calling
-   ``palloc()``. If it returns ``None``, cancel without connecting or returning
-   a port; ``0`` is a valid OS bind.
+   ``palloc()`` on the session that submitted the transfer. If it returns
+   ``None``, cancel without connecting or returning a port; ``0`` is a valid OS bind.
 5. Call the low-level send function
    ``file_transfer_mode(filename, server_host,
    server_port, client_port)``.
@@ -338,8 +338,9 @@ On the client side, when it receives a command like
 client_socket, command)``.
 This starts a receiver thread analogous to the server's
 receiver for
-client-initiated transfers: it borrows a port. If that borrow is cancelled,
-it opens no listener. Otherwise, ``file_transfer_mode_recv`` replies with
+client-initiated transfers: it borrows a port on the session that received
+the command. If that borrow is cancelled, it opens no listener. Otherwise,
+``file_transfer_mode_recv`` replies with
 ``/server_file_transfer_port <port> <fid> <stamp>`` and receives and saves the file.
 
 .. _folder-transfer-mechanism:

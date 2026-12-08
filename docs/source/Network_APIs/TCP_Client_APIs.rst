@@ -1010,6 +1010,8 @@ Do not block the control reader in a synchronous listener waiting for allocation
 If the original session ends normally while waiting, ``palloc()`` returns
 ``None``.
 
+Submitted transfers keep their original session when borrowing.
+
 .. code-block:: python
 
     def pfree(
