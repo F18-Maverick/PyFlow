@@ -3004,8 +3004,9 @@ class TCP_Server_Base:  # TCP server class
             host (str): Address the server socket binds to. Defaults to
                 "127.0.0.1".
             port (int): First port to bind; also the base of the allocation range.
-            max_clients (int): Maximum concurrent clients served in thread mode;
-                ignored when ``is_asynic_clients_io`` is True. Defaults to 10.
+            max_clients (int): Maximum concurrent clients in thread mode. In both
+                I/O modes, manual port allocation uses it to divide the range.
+                Defaults to 10.
             port_add_step (int): Step between candidate ports. Defaults to 1.
             port_range_num (int): Number of ports per step. Defaults to 100.
             max_file_transfer_thread_num (int): Concurrent file transfers allowed.
@@ -3052,9 +3053,13 @@ class TCP_Server_Base:  # TCP server class
                 Defaults to True.
 
         Raises:
+            ValueError: If manual port allocation is enabled and the counts do
+                not satisfy ``0 < max_clients <= port_range_num``.
             OSError: If the ``.Flow`` directories or ``decode_command_table.json``
                 cannot be created or read.
         """
+        if is_hand_alloc_port and not (0 < max_clients <= port_range_num):
+            raise ValueError("manual port allocation requires 0 < max_clients <= port_range_num")
         self.max_mem_buff = max_mem_buff * 1024 * 1024
         self.recv_messages_chunk_len = recv_messages_chunk_len
         self.file_transfer_chunk_len = file_transfer_chunk_len
