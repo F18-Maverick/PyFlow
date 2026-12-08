@@ -21,3 +21,9 @@ The reader and `connect()` coordinate mode negotiation with shutdown. EOF before
 The first dial is immediate. A refusal or timeout with `is_wait_server=True` gets one interruptible second between attempts. With waiting off, `connect()` makes no such retry; the auto-reconnect driver retains its own one-second interval. A fixed local port conflict allows one immediate attempt from an OS-assigned port on the same server, unless the client has closed. Loss of an established connection can still reconnect using the same executor.
 
 See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to the wire protocol, progress format, or port-range ownership model.
+
+## Client port allocation (B1)
+
+- **Allocation API (`f3a15be`).** On both endpoints, use `palloc()` and `pfree(port)` instead of the old directional helpers. Range registration and registry locks are managed by the library, not by extension code.
+
+See the [port allocation guide](../Port_Allocation/Port_Allocation.rst) and the [Client API](../Network_APIs/TCP_Client_APIs.rst).

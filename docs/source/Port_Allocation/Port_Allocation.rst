@@ -126,9 +126,7 @@ the loop waits 0.1 seconds for a port to come back and
 retries. Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
 
-In automatic mode ``file_palloc()`` returns ``0`` (which
-is not ``None``), so ``palloc()`` returns ``0`` on the
-first iteration without waiting.
+In automatic mode ``palloc()`` returns ``0`` without waiting for a port.
 
 Additive allocation works as follows:
 
@@ -196,7 +194,7 @@ directory.
 ``pid`` is the process that owns the range and is what the
 sweep actually checks: the next instance drops every entry
 whose process no longer exists (a killed instance never
-reaches ``free_port``, so this is what reclaims its range).
+reaches normal range cleanup, so this is what reclaims its range).
 A record written before ``pid`` existed falls back to the
 old rule (``is_running=False`` is removed). Windows uses
 ``OpenProcess``/``WaitForSingleObject`` for the check; on
@@ -218,9 +216,8 @@ that is killed while it holds the lock leaves it behind, and
 every later manual-mode instance waits for it indefinitely.
 The allocator releases the lock in a ``finally`` block, so a
 failed allocation does not leak it; only a hard kill between
-the lock and the unlock does. Deleting the file (or calling
-``server_port_temp_info_file_unlock`` /
-``client_port_temp_info_file_unlock``) clears it.
+the lock and the unlock does. After confirming no live allocator owns it,
+delete the stale file to clear it; the lock and unlock helpers are not public APIs.
 
 When a new server or client instance is created with
 manual allocation enabled,
@@ -243,9 +240,8 @@ its range is initialised using the persistent log:
   so a range held by a killed instance is reclaimed here.
   The new instance’s information is then appended to the
   list and the list is written back. Its entry survives
-  because its own process is alive, and ``hand_free_port``
-  removes it on a clean stop; an entry from a killed
-  instance is only kept if its pid was reused by an
+  because its own process is alive. Normal cleanup removes it on a clean stop;
+  an entry from a killed instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
 Stopping a server removes its range entry. Each client remembers **one**
@@ -324,22 +320,15 @@ In automatic mode it does nothing. In manual mode it
 removes the port from the internal allocated list and
 adjusts the allocation pointers.
 
-Both are thin wrappers around the direction-specific
-helpers, which are public as well:
-``file_palloc()`` / ``file_pfree(port)`` for the additive
-direction and ``spy_palloc()`` / ``spy_pfree(port)`` for
-the subtractive one. ``alloc_port(port_add_step, port_range_num)``
-and ``free_port()`` reserve and release the instance's range
-in the persistent log (both no-ops in automatic mode), and
-``hand_alloc_port`` / ``hand_free_port`` implement the
-on-disk bookkeeping.
+The former additive ``file_palloc`` / ``file_pfree`` and subtractive
+``spy_palloc`` / ``spy_pfree`` helpers are no longer public. Use ``palloc()``
+and ``pfree(port)`` instead. The server registers and releases its range in
+the persistent log itself (both operations are no-ops in automatic mode);
+do not call ``alloc_port``, ``free_port``, ``hand_alloc_port`` or ``hand_free_port``.
 
 ### Client‑Side Port Allocation APIs
 
-The client provides the same method set
-(``palloc``, ``pfree``, ``file_palloc``, ``file_pfree``,
-``spy_palloc``, ``spy_pfree``, ``alloc_port``, ``free_port``,
-``hand_alloc_port``, ``hand_free_port``).
+The client provides the same public methods: ``palloc()`` and ``pfree(port)``.
 
 Additionally, the client receives the range from the
 server via the
@@ -358,18 +347,10 @@ client documentation.
 ### TCP_Server_Base
 
 - ``palloc`` / ``pfree``
-- ``file_palloc`` / ``file_pfree``
-- ``spy_palloc`` / ``spy_pfree``
-- ``alloc_port`` / ``free_port``
-- ``hand_alloc_port`` / ``hand_free_port``
 
 ### TCP_Client_Base
 
 - ``palloc`` / ``pfree``
-- ``file_palloc`` / ``file_pfree``
-- ``spy_palloc`` / ``spy_pfree``
-- ``alloc_port`` / ``free_port``
-- ``hand_alloc_port`` / ``hand_free_port``
 
 Note that the port counters differ between the two classes:
 the server seeds ``all_allocated_ports_list`` with its own

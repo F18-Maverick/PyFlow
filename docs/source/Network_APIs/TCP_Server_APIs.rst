@@ -1140,24 +1140,16 @@ There are some relevant methods that can be used:
 
     def palloc(self)
     def pfree(self, port)
-    def file_palloc(self)
-    def file_pfree(self, port)
-    def spy_palloc(self)
-    def spy_pfree(self, port)
-    def alloc_port(self, port_add_step, port_range_num)
-    def free_port(self)
-    def hand_alloc_port(self, port_add_step, port_range_num)
-    def hand_free_port(self)
 
 The `palloc` method allows you to get a port. When
 using this function, you don't need to worry about
 the port allocation mode, because an allocation mode
 detector is already implemented in this method.
-`file_palloc`/`file_pfree` operate on the additive
-direction of the range, `spy_palloc`/`spy_pfree` on the
-subtractive one, and `alloc_port`/`free_port` reserve and
-release the instance's range in the persistent log
-(no-ops in automatic mode).
+The former ``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree``
+(subtractive) methods are no longer public; use ``palloc()`` and ``pfree(port)``
+instead. The server itself reserves and releases its range in the persistent
+log at setup and stop (no-ops in automatic mode). Do not call the old
+``alloc_port``/``free_port`` or ``hand_alloc_port``/``hand_free_port`` helpers.
 
 The `pfree` method allows you to free a port. Like the
 `palloc` method, you don't need to worry about the

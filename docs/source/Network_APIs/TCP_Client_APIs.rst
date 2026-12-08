@@ -995,10 +995,9 @@ The main methods for port allocation are:
     def palloc(self: Self) -> int:
         ...
 
-`palloc` returns an available port (either 0 for automatic 
-mode, or a concrete port number from the manual range). 
-It internally calls `file_palloc` (additive allocation) 
-and `spy_palloc` (subtractive allocation) in a loop.
+``palloc()`` returns an available port (zero for automatic mode or a concrete
+port from the manual range). It tries the additive direction first, then the
+subtractive one.
 
 .. code-block:: python
 
