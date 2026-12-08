@@ -100,3 +100,33 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 3. A1 文档独立改 `docs/source/Network_APIs/TCP_Server_APIs.rst`，新增 `docs/source/changes/tcp-control-session-lifecycle.md` 的 Server 段；明示终态拒绝与正常退出不同，保留 E2 报告为历史记录。此步骤不改 Client 在途协商契约。
 
 以上审查和补交完成并获放行后，才进入 A2，随后仍按 §1 的 B1–B4 顺序；最终验收按 §2 分路径、分平台取证。本次计划不改产品、测试、公共接口、线协议、CI 或依赖。
+
+<a id="b1-doc-attribution"></a>
+
+## 5. 文档更新清单与归因（B1）
+
+依据[已确认的文档更新卡](tcp-session-port-ownership-doc-card.md)。产品范围为 `11b506c379..c99bf2f3d8` 的 `PyFlow/network_api/connect_tcp.py`；下表代码位置用**各提交的变更块**定位，文档行号是**改写前**的 `c99bf2f3d8` 版本。指南、Client、Server、传输分别指 `docs/source/` 下的 `Port_Allocation/Port_Allocation.rst`、`Network_APIs/TCP_Client_APIs.rst`、`Network_APIs/TCP_Server_APIs.rst`、`File_Transfer/File_Transfer.rst`。
+
+| 产品提交与变更块 | 对调用者的变化 | 基线文档落点 → 必要修改 |
+|---|---|---|
+| `f3a15be`：两端 `alloc_port/free_port`、`file_/spy_` 及锁文件方法改为私有 | 原方法名已移除；借还仍通过 `palloc()` / `pfree(port)`；登记由库管理 | 指南 199、221–223、246、327–372、Server 1137–1160 中的公开清单、解锁指引 → 标明迁移入口，不把下划线方法当替代 API；保留双向分配、登记流程及遗留锁的人工处置。 |
+| `e22db00`：Client 临时出站、上传、收件、转发、续传与公钥发送的 `if port is None` | 取消时不为这次借用绑定、连接或归还；`0` 不是取消。临时出站创建取消抛 `RuntimeError` | Client 777–798、传输 221–234、339–345 → 说明取消出口及对应的本地端口。两项原文偏差一并就地纠正：基线已是出站 `bind_port=None` 调用 `palloc()`、普通上传先等对端回复再借本地端口；否则无法准确描述取消点。这两项**不是** B1 改了绑定方式或握手顺序。 |
+| `ce7d77e`：`_publish_control_socket`、`handle_server_command` 的范围通知、`_alloc_port` / `palloc` | 新连接策略待定，首个有效通知胜出；原会话结束取消等待，控制 reader 不等待登记；新实例连接前直接借用报错 | 指南 30–50、118–131、286–302、Client 284–293、975–1001、传输 647–671 → 区分待定、`NO_LIMIT`、正数、无效/冲突/迟到的通知；明确返回值及阻塞条件。命令处理方法已有可选来源 socket，不标成新参数。 |
+| `ce7d77e`：`_hand_alloc_port`、`_file/_spy_palloc`、`_release_port_range`、`pfree` | Client 为每个控制会话选完整空段，扫描含端点；本地基址可移动、远端不变；旧登记在最后一次真实归还后释放 | 指南 65–111、133–171、191–193、225–265、374–379，Client 227–229、983–989、1005–1013 → 保留公式及 `65432` 算例，界定公式中的本地基址；保留 Server 的扫描、游标和上一行避让公式，只另述 Client 的差异；更正“只记一行”“不等归还”等旧结论。 |
+| `36d3d25`：提交文件/目录 worker、`_forward_driver`、收件、续传与公钥推送处捕获来源 socket | 旧任务即使到重连后才开始借用，也不能转用新连接 | 传输 208–234、339–345，指南 Client 公开 API 段 → 说明已提交任务属于哪次连接；不承诺等待文件并发名额的 B2 行为。 |
+| `ade0d56`（Q8，待重点审计）：`_hand_alloc_port`、`palloc`、`_try_manual_bind`、`_ClientPortLoan.bind`、Client 收发实际绑定点 | 全特权候选段不登记；混合段只借试绑可用的非特权端口；实际绑定失败于占用时只在原登记重借。已登记范围后来全为特权时，报错并断开该会话 | 指南 118–152、225–249，Client 960–989、998–1001，Server 1048–1053，传输 339–345、658–671 → 分清试绑和真实绑定、仅 Client 手动监听不再请求地址复用（Windows 手动绑定请求独占）；保留固定端口及 Server 原有回退条件。 |
+| `ade0d56`：Client 两个 `create_temporary_*` 及收发 `finally` | 只归还确实从登记借出的端口；创建失败回滚，替换只归还当前借用。显式端口不代还；扩展自管池仅返回整数也不会收到配套 `pfree` 回调 | 指南的 Client 公开 API 段、Client 777–803 → 保留参数和元组，指出本地绑定、失败、EOF/停止和自管分配器的归还责任；不推广到 Server 的 Q9 路径。 |
+| `c73c870`（Q11）：`_alloc_port` 异常出口和 `_port_loan_live` | 活会话的后台登记失败时，等待者收到对应异常，不是 `None`；不会把异常交给重连后的新会话 | 指南 `palloc()` 的等待段、Client 995–1001 的返回说明 → 区分暂缺范围、正常取消、登记错误。此前已有的断开动作不说成 Q11 新增。 |
+| `c99bf2f`（Q6 兼容性）：`_run_on_transfer_session`、`_transfer_control_socket` | 监听器新开的独立线程直接借用时用调用当时的连接，不继承父上传的旧连接 | 指南 337–346、Client 的 `palloc()` 段 → 与显式提交的旧任务对照；不要求更改 Python 配置。 |
+
+上述七个产品提交分别在 `changes/tcp-control-session-lifecycle.md` 末尾追加迁移或行为记录，旧 A1/A2 条目不改。Q8 只记录实现边界与待审状态，不以本文替代放行。
+
+**无需文档更新的部分（均已核对，无额外调用者行为变化）：** `f3a15be` 的内部调用改名不逐处罗列；`e22db00` 的日志措辞、`ce7d77e` 的条件变量/锁实现、`36d3d25` 的私有服务函数入参、`ade0d56` 的借用记录及 `finally` 写法、`c73c870` 的异常复制与弱引用、`c99bf2f` 的线程本地字段和哨兵均不作为用户操作。只解释这些实现实际改变的对外结果。测试和需求记录不产生主文档义务；未变的协议字段、FID/ACK、进度格式、协商时限、PID 清扫及跨进程锁协议不重写。Q9 剩余项按 §1 的 B4 和 §2 的 V6 执行，Q10 不恢复。
+
+
+**删除测试与验收证据。**
+
+- 原公开方法表只删已失效的可调用条目。旧名称、正负方向的作用、改用哪两个公开方法以及谁负责登记，仍可在指南的 *Public API Definitions* 和 Server API 的分配段找到。锁文件名、崩溃后为何阻塞、如何安全清除仍在；不再指导调用已移除的 unlock 方法。
+- “未通知即自动”“仅有单份登记”“即使有借出端口也立刻删行”“双方都退到 OS 端口”等句子与产品提交相反，按适用会话或端点换成对应条件。Server 的回退步骤、两端区分 `0` 与具体端口的绑定解释、编号复用和跨进程限制没有删除。文件手册的 20 秒等待、四字段回包、无缓存条件、原命令和函数示例保留。
+- 以 `c99bf2f3d8` 为基线逐行检查：四份 RST 的显式锚点及 25 处保留段未变，包括上下界公式、`65432` 算例、Server 避让公式、登记字段、PID 判断和 Server 的默认配置说明。A1/A2 变更记录逐字节保留，仅在文末追加 B1。
+- 基线和修改版均用 Sphinx 8.1.3、`-E -b html -D language=en` 构建成功。两边相同的两条已有警告是缺少 `_static` 和 `command_control_extension_tcp` 模块 docstring 的定义列表缩进；本次未新增警告。产品与测试不在本次改动范围，未重跑平台测试。本记录不代替人工文档放行或 Q8 审计。
