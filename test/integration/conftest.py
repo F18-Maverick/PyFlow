@@ -1,7 +1,14 @@
+import shutil
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+
 import pytest
 from helpers import free_port, isolate_instance_files
 
 import PyFlow.command_control_extension_tcp as ctl
+from PyFlow.network_api import connect_tcp
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 from PyFlow.network_api.connect_udp import UDP
 
@@ -80,3 +87,48 @@ def udp_client():
         yield c
     finally:
         c.close()
+
+
+@pytest.fixture
+def isolated_tcp_files(tmp_path, monkeypatch):
+    """Keep real registries and progress files out of the protocol installation."""
+    table = Path(connect_tcp.__file__).with_name("decode_command_table.json")
+    shutil.copyfile(table, tmp_path / table.name)
+    monkeypatch.setattr(connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
+
+
+@pytest.fixture
+def port_session(isolated_tcp_files):
+    """Create an unconnected Client and a peer for its range announcements."""
+    with socket.socket() as listener, ThreadPoolExecutor(1) as dialer, ExitStack() as peers:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        host, port = listener.getsockname()
+        client = TCP_Client_Base(
+            host=host,
+            port=port,
+            client_host=host,
+            is_extend_command=True,
+            is_input_command_in_console=False,
+            is_enable_encrypto=False,
+            is_wait_server=False,
+            is_print_log=False,
+        )
+
+        def connect_peer(policy=None):
+            connected = dialer.submit(client.connect)
+            peer = peers.enter_context(listener.accept()[0])
+            peer.settimeout(5)
+            with peer.makefile("rb") as stream:
+                assert stream.readline() == b"/crypto_mode 0\n"
+            peer.sendall(b"/crypto_mode 0\n")
+            assert connected.result(timeout=5)
+            if policy is not None:
+                peer.sendall(f"/client_alloc_port_range {policy}\n".encode())
+            return peer
+
+        try:
+            yield client, connect_peer
+        finally:
+            client.close()
