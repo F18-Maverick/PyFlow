@@ -783,8 +783,9 @@ If ``port`` is ``None``, it calls ``self.palloc()`` to obtain
 a port (``0`` in automatic mode, letting the OS choose, or a range
 port in manual mode). A full manual range means wait, not failure. If the
 borrow is cancelled by ordinary session loss, setup raises ``RuntimeError``.
-It returns a tuple ``(port, server_thread, stop_event)``. After a manual
-bind retry, ``port`` is the replacement number; for an OS bind it remains ``0``.
+It returns ``(port, server_thread, stop_event)``. Use the returned ``port`` to
+connect: it is the replacement after a manual bind retry, or the actual
+OS-assigned port when the listener binds to ``0``.
 
 .. code-block:: python
 

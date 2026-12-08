@@ -136,3 +136,9 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 - **产品**：在 `connect_tcp.py` 新增 `TCP_Client_Base.create_bound_socket()`。复用现有原会话借用和实际绑定重试；成功时交付 socket，控制会话结束不强关。由 `close()` 或退出 `with` 关闭 socket 并归还实际借用；不按绑定号推断归属。保留原有 Server、文件传输和临时连接入口。
 - **独立验收**：在 `test_client_manual_bind.py` 观察抢占后的实际端口和回环收发、断线或重连时的取消、关闭后的登记清理。区分手动、OS 和自定义固定端口；不为后两者归还手动借用。
 - **文档**：Client API 示范两种关闭方式；端口分配指南和 B1 变更记录说明推荐入口、裸整数的回退条件及归还责任。此项不替代 Q8 放行或 B4 的 Server 验收。
+
+## 7. N1 / F-15：临时 listener 返回实际端口
+
+两端 `create_temporary_server()` 在 `listen()` 成功后、启动线程前读取 `getsockname()[1]`，作为元组第一项返回。只改报告值；`palloc()` 的 `0`、借用记账和归还不变，Server Q9 仍归 B4。产品、测试、文档分别审查与提交。
+
+验收：在自动模式分别用 `port=None` 和显式 `port=0` 调用两端接口，对端用返回值直连，并核对接收 socket 上的本地端口；Client 手动绑定被抢占时，返回值应为替换后的实际端口。两份 TCP API 说明和变更记录明确返回值不再是 OS 选口标记。

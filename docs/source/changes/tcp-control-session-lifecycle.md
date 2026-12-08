@@ -32,5 +32,6 @@ See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to
 - **Registration failures (`c73c870`).** A waiting borrower receives its session's registration exception, for example a registry file I/O error. Ordinary cancellation still returns `None`; a new session does not inherit the error.
 - **Independent callers (`c99bf2f`).** A listener that starts a separate thread for independent work no longer binds that thread's `palloc()` call to the listener's transfer session, even on Python builds that copy thread context by default.
 - **Bound extension sockets.** Prefer `client.create_bound_socket()` when an extension needs to listen or connect. Use `with` or `close()` to return its manual loan. A separate `palloc()` still returns only a number: passing it to a low-level file transfer retains fixed-port fallback on a local port conflict.
+- **Temporary listener port (Client and Server).** `create_temporary_server()` now returns the actual listening port as its first tuple item. Binding to `0` no longer returns `0`; peers can connect using the returned port. This does not change port borrowing or cleanup.
 
 See the [port allocation guide](../Port_Allocation/Port_Allocation.rst) and the [Client API](../Network_APIs/TCP_Client_APIs.rst).

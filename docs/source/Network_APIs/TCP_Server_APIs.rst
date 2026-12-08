@@ -918,10 +918,11 @@ are defined as:
     def create_temporary_server(self, handler, port=None, max_connections=1)
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None)
 
-``create_temporary_server`` returns ``(port, thread, stop_event)``: the bound
-port (``palloc()`` picks one when ``port`` is None), the accept-loop thread
-and an event whose ``set()`` stops the loop and frees the port. It raises
-``RuntimeError`` when ``port`` is None and no port can be allocated.
+``create_temporary_server`` returns ``(port, thread, stop_event)``: the actual
+listening port, the accept-loop thread and an event that stops the loop and
+frees the port. Passing ``port=None`` uses ``palloc()`` and raises ``RuntimeError``
+if no port can be allocated. If the bind port is ``0`` (explicitly or via
+``palloc()``), the returned port is the nonzero port chosen by the OS.
 
 ``create_temporary_client`` returns ``(client_socket, thread, stop_event)``:
 the connected socket, the receiver thread and an event whose ``set()`` ends
