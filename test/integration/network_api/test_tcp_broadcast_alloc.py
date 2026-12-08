@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from helpers import background_call, free_port
 
+from PyFlow.network_api import connect_tcp
 from PyFlow.network_api.connect_tcp import TCP_Server_Base
 
 
@@ -285,12 +286,45 @@ def test_gap_below_preferred_uses_inclusive_stepped_endpoints(port_session):
     assert not Path(client.client_port_lock_file).exists()
 
 
+def test_privileged_only_candidate_range_stays_pending_until_a_gap_opens(
+    port_session, monkeypatch
+):
     client, connect_peer = port_session
+    peer = connect_peer()
     record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    endpoint = _free_window_below(client, 1)
+    blocker = {"client_id": 7, "min_port": endpoint + 1, "max_port": 65535, "pid": os.getpid()}
+    record.write_text(str([blocker]))
+    floor = endpoint + 1  # the free gap below this record is entirely privileged
+    scanned = threading.Event()
+
+    def privilege_floor(_host):
+        scanned.set()
+        return floor
+
+    monkeypatch.setattr(connect_tcp, "_first_unprivileged_port", privilege_floor)
+    pending = background_call(client.palloc)
+    _process_announcements(client, peer, "2")
+    assert scanned.wait(5)
+    with pytest.raises(FutureTimeout):
+        pending.result(timeout=0.2)
+    assert ast.literal_eval(record.read_text()) == [blocker]
+
+    floor = endpoint  # now exactly one stepped port in the mixed range is eligible
+    port = pending.result(timeout=5)
     try:
+        existing, row = ast.literal_eval(record.read_text())
+        assert existing == blocker and row["min_port"] < port == row["max_port"] == endpoint
+        floor = endpoint + 1
         with pytest.raises(PermissionError):
+            background_call(client.palloc).result(timeout=5)
         client.receive_thread.join(5)
+        assert not client.receive_thread.is_alive()
+        assert ast.literal_eval(record.read_text()) == [blocker, row]
     finally:
+        client.pfree(port)
+        peer.close()
+    assert ast.literal_eval(record.read_text()) == [blocker]
 
 
 # ---- interactive console ----------------------------------------------------
