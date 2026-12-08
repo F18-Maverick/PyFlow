@@ -33,6 +33,7 @@ docstrings below.
 
 import asyncio
 import collections
+import copy
 import os
 import ast
 import sys
@@ -8595,6 +8596,7 @@ class TCP_Client_Base:  # TCP client class
         self._port_range_lock = threading.Condition()  # serializes registry I/O, never held by a borrower
         self._port_reservation = None  # (control socket, record ID), only while owned
         self._retired_port_loans = {}  # record ID -> ports still out after disconnect
+        self._port_registration_errors = weakref.WeakKeyDictionary()  # control socket -> traceback-free error
         self._privileged_port_sessions = weakref.WeakSet()
         self._port_session = None  # closed to new loans before retiring the socket
         self._transfer_origin = ContextVar("pyflow_transfer_origin")
@@ -9632,9 +9634,12 @@ class TCP_Client_Base:  # TCP client class
                             self._client_port_temp_info_file_unlock()
                     # Local returns/retirement notify; other processes only change the file.
                     self._port_range_lock.wait(timeout=0.1)
-        except Exception:
-            # A registry error used to end this reader. Wake that socket only;
-            # its normal disconnect path cancels borrowers and persists progress.
+        except Exception as exc:
+            with self._connection_changed:
+                if self._port_session_live(control_socket):
+                    self._port_registration_errors[control_socket] = copy.copy(exc)
+                    self._connection_changed.notify_all()
+            # The reader still retires this socket through its normal disconnect path.
             self._log("could not register client port range")
             self._log_exc()
             try:
@@ -9797,6 +9802,8 @@ class TCP_Client_Base:  # TCP client class
         # Under _connection_changed. An explicit policy failure wins over EOF.
         if control_socket in self._privileged_port_sessions:
             raise PermissionError(errno.EACCES, "manual port range contains only privileged ports")
+        if control_socket in self._port_registration_errors:
+            raise copy.copy(self._port_registration_errors[control_socket])  # each borrower gets its own traceback
         return self._port_session_live(control_socket) and (
             reservation is None or self._port_reservation is reservation
         )
@@ -9806,6 +9813,7 @@ class TCP_Client_Base:  # TCP client class
 
         Returns 0 only for NO_LIMIT, or None if this session ends. Calling before
         the first connection raises RuntimeError. Do not block a synchronous listener.
+        A failed manual range registration raises its error in this session's borrowers.
         A registered range that becomes entirely privileged raises PermissionError.
         """
         with self._connection_changed:
