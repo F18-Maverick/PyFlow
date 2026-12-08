@@ -4,6 +4,8 @@
 
 ## 0. 先处理恢复的 diff，不补写后续代码
 
+> **A0/B0 历史快照。** 本节的基线、diff 数字、V0 命令及 §3 末所说的“下一道闸门”均对应当时的收口工作，不代表当前 B1 的交付状态。
+
 基线 `caf6228`。提交前，`connect_tcp.py` 的 `+25/-7` 在工作区而不在暂存区；暂存区只有 `test/integration/network_api/test_executor_lifecycle.py` 的 `+56`。现已按授权拆为以下两个本地产品提交；测试仍单独暂存，规划文档未混入。
 
 | 原问题 | 这批真正改变了什么 | 不能以此宣称的结果 |
@@ -30,7 +32,13 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 
 ## 1. 后续原子与数据流（拟审）
 
-生产只改 `PyFlow/network_api/connect_tcp.py`；不删除文件，不改变构造器、公开返回值、例外边界（丢弃进度的对象仍拒绝启动）、线协议、磁盘格式、CI、依赖或覆盖率。可见行为变化以两张需求卡为限。三个主意图是 Server 启停、Client 连接、会话端口归属；最后一个分配器改动和各消费路径分别可验，预先拆开，避免一个原子跨所有传输路径。
+生产只改 `PyFlow/network_api/connect_tcp.py`，不删除文件，不改构造器签名、线协议、磁盘格式、CI、依赖或覆盖率要求。除[需求卡 A](tcp-terminal-start-retry-requirements.md)、[需求卡 B](tcp-session-port-ownership-requirements.md)及下列已批准变更外，既有公开接口的返回值、异常和其他行为保持不变。已丢弃传输进度的实例仍以 `RuntimeError` 拒绝启动。
+
+- **端口借还**（[§5 迁移与归因](#b1-doc-attribution)）：两端原有的方向分配、范围登记和锁操作方法已私有化；按端口号借还仍用 `palloc()` / `pfree(port)`。Client 首次连接前调用 `palloc()` 抛 `RuntimeError`；连接后等待有效策略，手动范围或端口暂缺时继续等待。仅 `NO_LIMIT` 返回 `0`；等待因原会话正常结束而取消时返回 `None`，登记失败则向原会话的等待者抛出对应异常。
+- **Server 手动配额**（F-10，`74a301111c`）：手动模式要求 `0 < max_clients <= port_range_num`，否则构造时抛 `ValueError`。自动模式不受此校验影响。
+- **扩展 socket**（§6、§7）：Client 新增 `create_bound_socket()`。两端 `create_temporary_server()` 的返回值仍是三元组，但第一项为实际监听端口，即使绑定时请求的是 `0`；报告值不改变借还责任。
+
+三个主意图是 Server 启停、Client 连接、会话端口归属；最后一个分配器改动和各消费路径分别可验，预先拆开，避免一个原子跨所有传输路径。
 
 | 产品原子 / 依赖 | 入口 → 关键分支 → 出口（同一产品文件内） | 产品 diff 预估 | 局部验证 / 固定规格 |
 |---|---|---:|---|
@@ -80,6 +88,8 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 最终报告拟落 `docs/plans/tcp-control-session-lifecycle-report.md`：按 A-S 至 B-X 列覆盖/部分/未覆盖、实际命令、退出码、无明文泄漏的连接/端口证据。Linux、Windows 实机结果分列；模拟错误或历史 E2 通过不能替代本次 Windows/macOS 验收。不自动创建提交以外的合并、推送或改 CI。本计划的下一道闸门是当前 diff 的独立提交审查，而不是开始写 A1。
 
 ## 4. `90567ed` 的拆分审查与补交（待批准，不启动 A2）
+
+> **历史审查记录。** “待批准，不启动 A2”是审查 `90567ed` 时的状态，不是当前闸门。A1、A2 后续交付的行为见[变更记录](../source/changes/tcp-control-session-lifecycle.md)。
 
 `90567ed` 相对父提交 `66929f8` 同时包含 A1 产品、A0/B0 的两条测试和三份需求/计划文档。按“范围偏差”退回拆分；按路径看 diff 能定位审查内容，不能把原提交变成纯产品提交。保留当前分支历史，不 reset、rebase、合并或推送。本节仅是方案，不表示 A1 已放行。
 
