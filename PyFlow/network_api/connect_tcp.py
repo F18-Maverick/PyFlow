@@ -8407,6 +8407,35 @@ class _ClientPortLoan:
         return port
 
 
+class _LoanedClientSocket(socket.socket):
+    """Keep one manual loan until the owning socket is closed."""
+
+    def __init__(self, loan):
+        self._close_lock = threading.Lock()
+        super().__init__(socket.AF_INET, socket.SOCK_STREAM)
+        self._loan = loan
+
+    def close(self):
+        with self._close_lock:
+            super().close()
+            if self.fileno() != -1:  # A makefile() stream still owns the descriptor.
+                return
+            loan, self._loan = self._loan, None
+        if loan is not None:
+            loan.release()
+
+    def __del__(self):
+        if getattr(self, "_loan", None) is not None:
+            self.close()
+
+    def _reject_fd_transfer(self, *args, **kwargs):
+        raise OSError(errno.ENOTSUP, "cannot transfer a socket that owns a manual port loan")
+
+    detach = dup = _reject_fd_transfer
+    if hasattr(socket.socket, "share"):  # Windows descriptor sharing
+        share = _reject_fd_transfer
+
+
 class TCP_Client_Base:  # TCP client class
     """TCP client: connect to a server, dispatch commands, send and receive messages.
 
@@ -9938,6 +9967,40 @@ class TCP_Client_Base:  # TCP client class
 
     def _spy_pfree(self, port):
         self.minus_latest_port = min(self._port_base, max(self.minus_latest_port, port + self.port_add_step))
+
+    def create_bound_socket(self):
+        """Open a bound IPv4 TCP socket for an extension on the current session.
+
+        Returns:
+            socket.socket: A socket ready for ``listen()`` or ``connect()``. Use
+                it as a context manager or call ``close()``; do not call ``pfree``
+                for its port. A manual loan stays with this socket until close.
+
+        Raises:
+            RuntimeError: If not yet connected or the borrow is cancelled.
+            OSError: If registration or binding fails for a non-retryable reason.
+        """
+        loan = _ClientPortLoan(self, self._transfer_control_socket())
+        port = loan.acquire()
+        if port is None:
+            raise RuntimeError("No available port for bound socket")
+        sock = None
+        try:
+            sock = (
+                _LoanedClientSocket(loan) if loan.port is not None
+                else socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            )
+            bound = loan.bind_temporary(sock, port)
+            with self._connection_changed:
+                if bound is None or not self._port_loan_live(loan.control_socket, loan.reservation):
+                    raise RuntimeError("No available port for bound socket")
+            return sock
+        except BaseException:
+            if sock is None:
+                loan.release()  # socket construction failed before ownership passed
+            else:
+                sock.close()
+            raise
 
     def create_temporary_server(self, handler, port=None, max_connections=1):
         """Start a temporary listener for a side channel (not the main protocol).
