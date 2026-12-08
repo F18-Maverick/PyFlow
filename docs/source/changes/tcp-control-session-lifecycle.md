@@ -25,5 +25,6 @@ See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to
 ## Client port allocation (B1)
 
 - **Allocation API (`f3a15be`).** On both endpoints, use `palloc()` and `pfree(port)` instead of the old directional helpers. Range registration and registry locks are managed by the library, not by extension code.
+- **Cancelled borrows (`e22db00`).** A Client file transfer, resume, forward or public-key push that gets `None` instead of a local port does not bind, connect or return that number. A temporary outbound connection closes its pending socket and raises `RuntimeError`. Zero still requests an OS port.
 
 See the [port allocation guide](../Port_Allocation/Port_Allocation.rst) and the [Client API](../Network_APIs/TCP_Client_APIs.rst).

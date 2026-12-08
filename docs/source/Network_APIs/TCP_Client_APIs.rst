@@ -793,8 +793,10 @@ returns a tuple ``(port, server_thread, stop_event)``.
 
 `create_temporary_client` connects to the specified server. 
 If ``bind_port`` is given, it binds to ``(self.client_host, bind_port)``. 
-If ``bind_port`` is ``None``, the socket is left unbound before
-connecting and the OS picks the local port. It returns a tuple 
+If ``bind_port`` is ``None``, it calls ``palloc()`` and binds on ``self.client_host``
+before connecting: ``0`` lets the OS choose. If allocation is cancelled, it
+closes the pending socket and raises ``RuntimeError`` without connecting. On
+success it returns a tuple
 ``(client_sock, recv_thread, stop_event)``.
 
 These methods allow the client to act as a temporary server 

@@ -35,7 +35,7 @@ The behaviour of these methods depends on the value of the
   returns ``0``. When used in a socket ``bind()`` call,
   the operating system
   automatically assigns a free ephemeral port.
-  ``pfree()`` does nothing.
+  ``pfree(0)`` does nothing.
 - **Manual mode** (``is_hand_alloc_port`` true): Ports
   are drawn from a
   configurable numeric range. The caller must eventually
@@ -127,6 +127,7 @@ retries. Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
 
 In automatic mode ``palloc()`` returns ``0`` without waiting for a port.
+Check for client cancellation with ``port is None``: zero is a valid bind argument.
 
 Additive allocation works as follows:
 
