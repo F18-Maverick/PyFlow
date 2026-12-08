@@ -179,14 +179,14 @@ def test_missing_progress_is_an_explicit_discard_too(instance):
 def test_closing_in_progress_rejects_delete_until_successful_completion(instance, monkeypatch):
     populate(instance)
     entered, release = threading.Event(), threading.Event()
-    real_free = instance.free_port
+    persist = instance._persist_transfer_progress
 
-    def held_free():
+    def held_snapshot():
         entered.set()
         assert release.wait(timeout=5)
-        return real_free()
+        return persist()
 
-    monkeypatch.setattr(instance, "free_port", held_free)
+    monkeypatch.setattr(instance, "_persist_transfer_progress", held_snapshot)
     worker = threading.Thread(target=close, args=(instance,))
     worker.start()
     try:
