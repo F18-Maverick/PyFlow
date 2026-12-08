@@ -4532,7 +4532,8 @@ class TCP_Server_Base:  # TCP server class
             max_connections (int): Listen backlog. Defaults to 1.
 
         Returns:
-            tuple: ``(port, thread, stop_event)``; setting ``stop_event`` ends the
+            tuple: ``(bound_port, thread, stop_event)`` with the actual listening
+                port, including an OS-assigned port. Setting ``stop_event`` ends the
                 loop, which closes the socket and frees the port.
 
         Raises:
@@ -4546,6 +4547,7 @@ class TCP_Server_Base:  # TCP server class
         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server_socket.bind((self.host, port))
         server_socket.listen(max_connections)
+        bound_port = server_socket.getsockname()[1]
         stop_event = threading.Event()
 
         def server_loop():
@@ -4566,7 +4568,7 @@ class TCP_Server_Base:  # TCP server class
 
         server_thread = threading.Thread(target=server_loop, daemon=True)
         server_thread.start()
-        return port, server_thread, stop_event
+        return bound_port, server_thread, stop_event
 
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None):
         """Open a temporary outbound connection for a side channel.
@@ -10012,7 +10014,8 @@ class TCP_Client_Base:  # TCP client class
             max_connections (int): Listen backlog. Defaults to 1.
 
         Returns:
-            tuple: ``(port, thread, stop_event)``; setting ``stop_event`` ends the
+            tuple: ``(bound_port, thread, stop_event)`` with the actual listening
+                port, including an OS-assigned port. Setting ``stop_event`` ends the
                 loop, which closes the socket and frees the port.
 
         Raises:
@@ -10049,6 +10052,7 @@ class TCP_Client_Base:  # TCP client class
             if port is None:
                 raise RuntimeError("No available port for temporary server")
             server_socket.listen(max_connections)
+            bound_port = server_socket.getsockname()[1]
             stop_event = threading.Event()
             server_thread = threading.Thread(target=server_loop, daemon=True)
             server_thread.start()
@@ -10057,7 +10061,7 @@ class TCP_Client_Base:  # TCP client class
                 server_socket.close()
             loan.release()
             raise
-        return port, server_thread, stop_event
+        return bound_port, server_thread, stop_event
 
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None):
         """Open a temporary outbound connection for a side channel.
