@@ -5,10 +5,14 @@
 listener callbacks, so nothing can be invoked after the call returns.
 """
 
+import select
+import shlex
+import socket
 import threading
+from contextvars import copy_context
+from queue import Queue
 
 import pytest
-
 from helpers import free_port, isolate_instance_files, server_ready, wait_until
 
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
@@ -194,3 +198,78 @@ def test_stop_clears_listeners_and_blocks_new_delivery(tmp_path):
     server._notify_message_sent(object(), "late")
     server._notify_file_received("peer", "path", "name", 1, "/cmd")
     assert len(events) == before
+
+
+@pytest.mark.parametrize(
+    "copy_thread_context", [False, True], ids=["native-thread", "copied-context"]
+)
+def test_listener_child_borrows_from_current_session_not_retired_upload(  # noqa: PLR0915
+    port_session, tmp_path, monkeypatch, copy_thread_context,
+):
+    client, connect_peer = port_session
+    first = connect_peer("NO_LIMIT")
+    old_reader = client.receive_thread
+    source = tmp_path / "old upload.bin"
+    source.write_bytes(b"must not travel on the replacement connection")
+    borrow = client.palloc
+    at_borrow, resume_upload, resume_child = (threading.Event() for _ in range(3))
+    threads, old_port, child_port = Queue(), Queue(), Queue()
+
+    def independent_borrow():
+        if resume_child.wait(15):
+            child_port.put(borrow())
+
+    def on_send(_peer, message):
+        if isinstance(message, str) and message.startswith("/file "):
+            # Explicit copying exercises the 3.14 free-threaded default even on 3.10.
+            child = (
+                threading.Thread(
+                    target=copy_context().run, args=(independent_borrow,), daemon=True
+                )
+                if copy_thread_context
+                else threading.Thread(target=independent_borrow, daemon=True)
+            )
+            child.start()
+            threads.put((threading.current_thread(), child))
+
+    def pause_old_borrow():
+        at_borrow.set()
+        assert resume_upload.wait(10)
+        port = borrow()
+        old_port.put(port)
+        return port
+
+    client.add_send_message_listener(on_send)
+    monkeypatch.setattr(client, "palloc", pause_old_borrow)
+    with socket.socket() as data_listener:
+        data_listener.bind(("127.0.0.1", 0))
+        data_listener.listen()
+        try:
+            client.file_transfer_client_recv_client_start_thread(
+                f"/file {shlex.quote(str(source))}"
+            )
+            with first.makefile("rb") as stream:
+                command, path, fid = shlex.split(stream.readline().decode())
+            assert (command, path) == ("/file", str(source))
+            port = data_listener.getsockname()[1]
+            first.sendall(f"/server_file_transfer_port {port} {fid} plain\n".encode())
+            uploader, child = threads.get(timeout=5)
+            assert at_borrow.wait(5)
+            first.shutdown(socket.SHUT_RDWR)
+            old_reader.join(5)
+            assert not old_reader.is_alive()
+
+            connect_peer("NO_LIMIT")
+            assert wait_until(lambda: client.is_hand_alloc_port is False)
+            resume_upload.set()
+            assert old_port.get(timeout=5) is None
+            uploader.join(5)
+            assert not uploader.is_alive()
+            resume_child.set()  # parent has unwound; copied context, if any, is the child's
+            assert child_port.get(timeout=5) == 0
+            child.join(5)
+            assert not child.is_alive()
+            assert not select.select([data_listener], [], [], 0)[0]
+        finally:
+            resume_upload.set()
+            resume_child.set()
