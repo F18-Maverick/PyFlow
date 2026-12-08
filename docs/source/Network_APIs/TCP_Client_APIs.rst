@@ -1021,9 +1021,10 @@ a trial bind on ``client_host`` are lent; the trial does not reserve the socket.
 Do not block the control reader in a synchronous listener waiting for allocation.
 
 If the original session ends normally while waiting, ``palloc()`` returns
-``None``.
-If a registered range becomes entirely privileged, borrowers get
-``PermissionError`` and that connection is retired.
+``None``. If range registration fails while the session is live (for example,
+a registry read fails), its borrowers get that exception, not ``None``. If a
+registered range becomes entirely privileged, borrowers get ``PermissionError``.
+Both errors retire the affected connection; neither changes the policy of a new one.
 
 Submitted transfers keep their original session when borrowing.
 

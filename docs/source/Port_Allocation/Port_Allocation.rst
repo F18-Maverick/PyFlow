@@ -363,8 +363,12 @@ Calling ``palloc()`` on a new client before its first connection raises
 manual range, or a free port. Do not make a blocking borrow on the control
 reader: the reader must be free to process the announcement or disconnect.
 
-Ordinary loss of that session cancels a pending borrow (``None``).
-Automatic redial after a privilege error requires the client's auto-reconnect loop to be enabled.
+Ordinary loss of that session cancels a pending borrow (``None``). If manual
+range registration fails while the session is live, its waiting borrowers
+instead receive the registration error, even if they wake after reconnect.
+The failed connection is shut down; a new session does not inherit the error.
+Automatic redial after a registration or privilege error still requires the
+client's auto-reconnect loop to be enabled.
 
 A submitted transfer borrows on the connection it was submitted on.
 
