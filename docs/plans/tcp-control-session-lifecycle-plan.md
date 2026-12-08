@@ -130,3 +130,9 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 - “未通知即自动”“仅有单份登记”“即使有借出端口也立刻删行”“双方都退到 OS 端口”等句子与产品提交相反，按适用会话或端点换成对应条件。Server 的回退步骤、两端区分 `0` 与具体端口的绑定解释、编号复用和跨进程限制没有删除。文件手册的 20 秒等待、四字段回包、无缓存条件、原命令和函数示例保留。
 - 以 `c99bf2f3d8` 为基线逐行检查：四份 RST 的显式锚点及 25 处保留段未变，包括上下界公式、`65432` 算例、Server 避让公式、登记字段、PID 判断和 Server 的默认配置说明。A1/A2 变更记录逐字节保留，仅在文末追加 B1。
 - 基线和修改版均用 Sphinx 8.1.3、`-E -b html -D language=en` 构建成功。两边相同的两条已有警告是缺少 `_static` 和 `command_control_extension_tcp` 模块 docstring 的定义列表缩进；本次未新增警告。产品与测试不在本次改动范围，未重跑平台测试。本记录不代替人工文档放行或 Q8 审计。
+
+## 6. N3：Client 扩展的已绑定 socket
+
+- **产品**：在 `connect_tcp.py` 新增 `TCP_Client_Base.create_bound_socket()`。复用现有原会话借用和实际绑定重试；成功时交付 socket，控制会话结束不强关。由 `close()` 或退出 `with` 关闭 socket 并归还实际借用；不按绑定号推断归属。保留原有 Server、文件传输和临时连接入口。
+- **独立验收**：在 `test_client_manual_bind.py` 观察抢占后的实际端口和回环收发、断线或重连时的取消、关闭后的登记清理。区分手动、OS 和自定义固定端口；不为后两者归还手动借用。
+- **文档**：Client API 示范两种关闭方式；端口分配指南和 B1 变更记录说明推荐入口、裸整数的回退条件及归还责任。此项不替代 Q8 放行或 B4 的 Server 验收。

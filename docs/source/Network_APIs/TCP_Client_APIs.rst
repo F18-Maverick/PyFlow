@@ -982,6 +982,13 @@ a bind conflict instead returns the contested port and retries within the origin
 session's range. There is no fallback to port ``0`` for that loan or for an
 explicit nonzero port passed to a generic temporary connection helper.
 
+Passing the integer from a separate ``palloc()`` call to ``file_transfer_mode()``
+or ``file_transfer_mode_recv()`` selects the fixed-port behavior above. If that
+number is taken before the bind, the low-level transfer can fall back to an
+OS-assigned port; the caller still owes the original loan. ``palloc()`` itself
+does not make this switch. For an extension that does its own socket I/O, use
+:ref:`client-create-bound-socket` instead.
+
 Port allocation API
 -------------------
 
@@ -1005,6 +1012,43 @@ as its local ``base``. If necessary it moves the local range, not the remote
 address used for transfers or reconnects. Its lower and upper bounds are
 ``base - self.port_add_step * each_client_port_range`` and
 ``base + 1 + self.port_add_step * each_client_port_range``.
+
+.. _client-create-bound-socket:
+
+Creating a bound socket for an extension
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Prefer ``client.create_bound_socket()`` over a separate ``palloc()`` and bind.
+The TCP socket is already bound on ``client_host``, but not listening or connected.
+If a manual port is taken before the actual bind, setup returns that loan and
+tries another port in the same session's range. It does not switch to port zero
+or to a new control connection. In ``NO_LIMIT`` mode the OS chooses the port.
+
+.. code-block:: python
+
+    with client.create_bound_socket() as listener:
+        listener.listen()
+        port = listener.getsockname()[1]  # actual port to advertise to the peer
+        # Accept connections on this listener.
+
+    sock = client.create_bound_socket()
+    try:
+        sock.connect(peer_address)
+        sock.sendall(data)
+    finally:
+        sock.close()
+
+Both forms close the socket and return its manual loan exactly once. Do not
+call ``pfree()`` for it, duplicate or transfer its descriptor, or pass its port
+to a low-level transfer method that creates a second socket. Close any streams
+opened with ``sock.makefile()`` as well: they can keep the socket open. An
+already bound socket remains usable after the control connection closes.
+Creation can wait for the original session's policy or range; do not call it
+on the control reader. If that session ends during setup, creation raises
+``RuntimeError`` rather than returning an unbound socket.
+
+Borrowing and returning port numbers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The main methods for port allocation are:
 

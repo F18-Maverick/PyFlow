@@ -357,7 +357,10 @@ do not call ``alloc_port``, ``free_port``, ``hand_alloc_port`` or ``hand_free_po
 
 ### Client‑Side Port Allocation APIs
 
-The client provides the same public methods: ``palloc()`` and ``pfree(port)``.
+For extension socket I/O, prefer :ref:`client-create-bound-socket`: the client
+binds the socket before handing it over. Closing it (explicitly or with
+``with``) returns only its own manual loan. The numeric ``palloc()`` and
+``pfree(port)`` interface remains available when the caller manages the loan.
 Calling ``palloc()`` on a new client before its first connection raises
 ``RuntimeError``. On a live session it can wait for the announcement, the
 manual range, or a free port. Do not make a blocking borrow on the control
@@ -395,6 +398,7 @@ client documentation.
 ### TCP_Client_Base
 
 - ``palloc`` / ``pfree``
+- ``create_bound_socket()``
 
 Note that the port counters differ between the two classes:
 the server seeds ``all_allocated_ports_list`` with its own
