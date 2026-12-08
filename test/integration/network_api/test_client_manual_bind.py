@@ -305,12 +305,11 @@ def test_temporary_listener_returns_only_its_loan(port_session, returned, monkey
                 assert actual == caller_port
             else:
                 assert actual > 0
-            if source != "os":
-                assert advertised == actual
+            assert advertised == actual
             _retire(client, control)
             if original_row is not None:
                 assert record.read_bytes() == original_row
-            with socket.create_connection((HOST, actual), TIMEOUT) as remote:
+            with socket.create_connection((HOST, advertised), TIMEOUT) as remote:
                 assert remote.recv(1) == b"!"
         finally:
             stop.set()

@@ -11,6 +11,7 @@ Contract on both TCP classes:
 """
 
 import os
+import socket
 import threading
 
 import pytest
@@ -149,3 +150,26 @@ def test_control_lines_still_recorded_on_both_sides(pair):
     own = client.client_socket
     assert any(e[0] == "control plain" for e in client.sent_messages_dict.get(own, []))
     assert any(e[0] == "/time" for e in client.sent_events_dict.get(own, []))
+
+
+@pytest.mark.parametrize("endpoint", ["server", "client"])
+@pytest.mark.parametrize("requested", [None, 0], ids=["automatic", "explicit-zero"])
+@pytest.mark.usefixtures("isolated_tcp_files")
+def test_temporary_listener_returns_its_reachable_port(pair, endpoint, requested):
+    server, client, _ = pair
+    owner = server if endpoint == "server" else client
+
+    def report_port(conn, _addr):
+        with conn:
+            conn.sendall(f"{conn.getsockname()[1]}\n".encode("ascii"))
+
+    port, thread, stop = owner.create_temporary_server(report_port, port=requested)
+    try:
+        assert port > 0
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as peer:
+            with peer.makefile("rb") as stream:
+                assert int(stream.readline()) == port
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
