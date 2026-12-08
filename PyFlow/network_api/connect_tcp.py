@@ -52,11 +52,13 @@ import json
 import stat
 import weakref
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
 from functools import wraps
 from . import rsa_crypto
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+
+
+_NO_TRANSFER_ORIGIN = object()  # distinct from a submission that captured None
 
 
 def _process_is_alive(pid):
@@ -8599,7 +8601,6 @@ class TCP_Client_Base:  # TCP client class
         self._port_registration_errors = weakref.WeakKeyDictionary()  # control socket -> traceback-free error
         self._privileged_port_sessions = weakref.WeakSet()
         self._port_session = None  # closed to new loans before retiring the socket
-        self._transfer_origin = ContextVar("pyflow_transfer_origin")
         self._loan_scope = threading.local()  # synchronous hooks only; never inherited by children
         self.is_hand_alloc_port = None
         self.each_client_port_range = None
@@ -9770,13 +9771,22 @@ class TCP_Client_Base:  # TCP client class
                 with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                     f.write(str(self.client_port_info))
 
+    def _transfer_control_socket(self):
+        """Use this thread's submitted socket, or the current connection for an independent call."""
+        return getattr(self._loan_scope, "origin", self.client_socket)
+
     def _run_on_transfer_session(self, control_socket, operation, *args):
         """Carry the submitting socket through public worker and allocator hooks."""
-        token = self._transfer_origin.set(control_socket)
+        scope = self._loan_scope
+        previous = getattr(scope, "origin", _NO_TRANSFER_ORIGIN)
+        scope.origin = control_socket
         try:
             return operation(*args)
         finally:
-            self._transfer_origin.reset(token)
+            if previous is _NO_TRANSFER_ORIGIN:
+                del scope.origin
+            else:
+                scope.origin = previous
 
     def _borrow_transfer_port(self, control_socket):
         """Return the initial bind port and the operation's mutable loan."""
@@ -9819,7 +9829,7 @@ class TCP_Client_Base:  # TCP client class
         with self._connection_changed:
             if self.client_socket is None and self.receive_thread is None and not self._stopped:
                 raise RuntimeError("Connect the client before allocating a port")
-            control_socket = self._transfer_origin.get(self.client_socket)
+            control_socket = self._transfer_control_socket()
             while self._port_loan_live(control_socket):
                 if self.is_hand_alloc_port is False:
                     return 0
@@ -9940,7 +9950,7 @@ class TCP_Client_Base:  # TCP client class
         Raises:
             RuntimeError: If ``port`` is None and no port can be allocated.
         """
-        loan = _ClientPortLoan(self, self._transfer_origin.get(self.client_socket))
+        loan = _ClientPortLoan(self, self._transfer_control_socket())
         if port is None:
             port = loan.acquire()
             if port is None:
@@ -9996,7 +10006,7 @@ class TCP_Client_Base:  # TCP client class
             tuple: ``(client_socket, thread, stop_event)``; setting ``stop_event``
                 ends the receiver thread.
         """
-        loan = _ClientPortLoan(self, self._transfer_origin.get(self.client_socket))
+        loan = _ClientPortLoan(self, self._transfer_control_socket())
         client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
         def receiver():
@@ -11317,7 +11327,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
-        control_socket = self._transfer_origin.get(self.client_socket)
+        control_socket = self._transfer_control_socket()
         transfer_folder_file_list = shlex.split(message)[1:]
         destination_path = None
         if len(transfer_folder_file_list) >= 2 and not os.path.isdir(transfer_folder_file_list[-1]):
@@ -11339,7 +11349,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
-        control_socket = self._transfer_origin.get(self.client_socket)
+        control_socket = self._transfer_control_socket()
         command_part = shlex.split(message)
         folder_path = command_part[1]
         destination_path = command_part[2] if len(command_part) >= 3 else None
@@ -11438,7 +11448,7 @@ class TCP_Client_Base:  # TCP client class
         Args:
             message (object): Value used by the operation.
         """
-        control_socket = self._transfer_origin.get(self.client_socket)
+        control_socket = self._transfer_control_socket()
         file_list = shlex.split(message)[1:]
         destination_path = None
         if len(file_list) >= 2 and not os.path.isfile(file_list[-1]):
@@ -11467,7 +11477,7 @@ class TCP_Client_Base:  # TCP client class
             message (object): Value used by the operation.
             file_folder_abspath (str): Value used by the operation.
         """
-        control_socket = self._transfer_origin.get(self.client_socket)
+        control_socket = self._transfer_control_socket()
         file_transfer_client_recv_client_start_thread = threading.Thread(
             target=self._run_on_transfer_session,
             args=(control_socket, self.file_transfer_client_recv_client_start, message, file_folder_abspath),
@@ -11482,7 +11492,7 @@ class TCP_Client_Base:  # TCP client class
             message (object): Value used by the operation.
             file_folder_abspath (str): Value used by the operation.
         """
-        control_socket = self._transfer_origin.get(self.client_socket)
+        control_socket = self._transfer_control_socket()
         if control_socket is None or not self.running or self.client_socket is not control_socket:
             self._log("upload cancelled; original control session ended")
             return False
