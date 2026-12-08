@@ -340,8 +340,8 @@ This starts a receiver thread analogous to the server's
 receiver for
 client-initiated transfers: it borrows a port on the session that received
 the command. If that borrow is cancelled, it opens no listener. Otherwise,
-``file_transfer_mode_recv`` replies with
-``/server_file_transfer_port <port> <fid> <stamp>`` and receives and saves the file.
+``file_transfer_mode_recv`` binds and listens, replies with the actual port in
+``/server_file_transfer_port <port> <fid> <stamp>``, and receives and saves the file.
 
 .. _folder-transfer-mechanism:
 
@@ -662,7 +662,9 @@ Two modes are available:
   with a step size
   ``port_add_step``. The server sends the range **count** to each connecting
   client via ``/client_alloc_port_range``. Until the first valid announcement,
-  the client waits for policy. See
+  the client waits for policy. For a manual loan, if another socket takes the candidate
+  after its trial bind, the client returns that loan and retries the actual bind
+  in the same session's range, not on an OS-assigned port. See
   :doc:`../Port_Allocation/Port_Allocation` for the range record and the
   retry behaviour.
 

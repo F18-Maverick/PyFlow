@@ -125,7 +125,9 @@ fails (meaning no ports are available in either direction),
 the server waits 0.1 seconds for a port to come back and
 retries. Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
-On a client with a registered range, returning a port wakes waiting callers.
+On a client with a registered range, returning a port wakes waiting callers;
+external holders do not signal the client, so it also rechecks after 0.1 seconds.
+This is a retry interval, not a timeout for the borrow.
 
 In automatic mode ``palloc()`` returns ``0`` without waiting for a port.
 Check for client cancellation with ``port is None``: zero is a valid bind argument.
@@ -152,7 +154,20 @@ downward from ``port`` to
 (but not including) ``min_port``.
 
 The client uses the same starting cursors and step size relative to its local
-base, but its fallback scans include ``max_port`` and ``min_port``.
+base, but its fallback scans include ``max_port`` and ``min_port``. It skips
+ports already lent and ports privileged on the local address, and tries a
+``bind()`` on ``client_host`` before lending a candidate. The probe closes;
+it does not reserve the port for the caller's socket.
+
+If another socket takes the port after the probe, a built-in client transfer
+or temporary connection that borrowed it returns that loan and retries within
+the same registration, never on port zero or on a replacement control session.
+A client listener using a manual loan does not request ``SO_REUSEADDR``; on
+Windows the manual bind requests ``SO_EXCLUSIVEADDRUSE``. Code that calls
+``palloc()`` and binds its own socket must handle its own bind errors and
+still return the loan. If a registered range later contains only privileged
+ports, ``palloc()`` raises ``PermissionError`` and the client shuts down that
+control session. A temporarily busy range does not cause a disconnect.
 
 .. _pfree-behaviour:
 
@@ -248,7 +263,8 @@ registers after accepting a numeric range announcement. Both use the persistent 
   ``last.max_port + port_add_step * port_range_num + 1`` to
   prevent overlap.
 - The client checks all live client registrations for a complete gap, first
-  at or above the preferred interval, then below it. If no interval fits, it waits without
+  at or above the preferred interval, then below it. It skips intervals whose
+  stepped candidates are all privileged. If no interval fits, it waits without
   registering a partial range or reconnecting; the control reader stays responsive.
 - Entries whose owning process is gone are removed first,
   so a range held by a killed instance is reclaimed here.
@@ -348,8 +364,13 @@ manual range, or a free port. Do not make a blocking borrow on the control
 reader: the reader must be free to process the announcement or disconnect.
 
 Ordinary loss of that session cancels a pending borrow (``None``).
+Automatic redial after a privilege error requires the client's auto-reconnect loop to be enabled.
 
 A submitted transfer borrows on the connection it was submitted on.
+
+If you override ``palloc()`` to supply a fixed number from your own pool without
+borrowing it from the client registry, PyFlow treats it as a fixed port. Your
+extension remains responsible for returning it to that pool.
 
 .. _port-allocation-api-summary:
 
@@ -373,8 +394,8 @@ Note that the port counters differ between the two classes:
 the server seeds ``all_allocated_ports_list`` with its own
 port (``[self.port]``), the client starts from an empty list.
 The subtractive fallback scan includes the base port itself,
-so an exhausted client range can hand out the port the
-server never allocates for itself.
+so the client may borrow its local base if it is unprivileged and bindable;
+the server never allocates its own listening port for itself.
 
 See Also
 --------

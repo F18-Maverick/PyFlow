@@ -783,7 +783,8 @@ If ``port`` is ``None``, it calls ``self.palloc()`` to obtain
 a port (``0`` in automatic mode, letting the OS choose, or a range
 port in manual mode). A full manual range means wait, not failure. If the
 borrow is cancelled by ordinary session loss, setup raises ``RuntimeError``.
-It returns a tuple ``(port, server_thread, stop_event)``.
+It returns a tuple ``(port, server_thread, stop_event)``. After a manual
+bind retry, ``port`` is the replacement number; for an OS bind it remains ``0``.
 
 .. code-block:: python
 
@@ -798,10 +799,18 @@ It returns a tuple ``(port, server_thread, stop_event)``.
 `create_temporary_client` connects to the specified server. 
 If ``bind_port`` is given, it binds to ``(self.client_host, bind_port)``. 
 If ``bind_port`` is ``None``, it calls ``palloc()`` and binds on ``self.client_host``
-before connecting: ``0`` lets the OS choose. If allocation is cancelled, it
-closes the pending socket and raises ``RuntimeError`` without connecting. On
-success it returns a tuple
+before connecting: ``0`` lets the OS choose, and a manual loan stays in its
+session's range. If allocation is cancelled, it closes the pending socket and
+raises ``RuntimeError`` without connecting. On success it returns a tuple
 ``(client_sock, recv_thread, stop_event)``.
+
+Both helpers return a manual port they borrowed if setup fails or when their
+worker closes the socket (including EOF on the outbound connection). An already
+open extension socket can outlive its control session. Setting ``stop_event``
+requests shutdown; join the returned thread to wait for cleanup. An explicit
+``port`` or ``bind_port`` is bound directly, not borrowed or returned on the
+caller's behalf. Likewise, an override of ``palloc()`` that supplies a number
+without taking a loan from the client registry must manage its own return.
 
 These methods allow the client to act as a temporary server 
 or to spawn a separate client connection for auxiliary tasks 
@@ -963,12 +972,15 @@ a command over the main connection, then a temporary
 port is negotiated, and the actual file data is transferred 
 over a separate TCP connection.*
 
-For built-in file transfers, a configured nonzero sender source port is
-best-effort: a local bind/connect conflict retries from an OS-assigned port.
+For built-in file transfers using a fixed port supplied directly rather than a
+port borrowed by the client worker, the sender's source port is best-effort:
+a local ``bind``/``connect`` conflict on a nonzero port retries from an OS-assigned port.
 If a receiver's configured nonzero listener port conflicts during ``bind``,
 the listener uses port ``0`` and advertises the actual bound port. Port ``0``
-already delegates selection to the OS. These transfer fallbacks do not change
-the generic temporary client/server APIs.
+already delegates selection to the OS. For a manual loan taken by the worker,
+a bind conflict instead returns the contested port and retries within the original
+session's range. There is no fallback to port ``0`` for that loan or for an
+explicit nonzero port passed to a generic temporary connection helper.
 
 Port allocation API
 -------------------
@@ -1004,11 +1016,14 @@ The main methods for port allocation are:
 On a new client, calling ``palloc()`` before connecting raises ``RuntimeError``.
 On a live connection it waits for policy, a complete manual range, or a free
 port. Only ``NO_LIMIT`` returns ``0``. In manual mode it tries the additive
-direction first, then the subtractive one.
+direction first, then the subtractive one. Only unprivileged ports that pass
+a trial bind on ``client_host`` are lent; the trial does not reserve the socket.
 Do not block the control reader in a synchronous listener waiting for allocation.
 
 If the original session ends normally while waiting, ``palloc()`` returns
 ``None``.
+If a registered range becomes entirely privileged, borrowers get
+``PermissionError`` and that connection is retired.
 
 Submitted transfers keep their original session when borrowing.
 

@@ -1045,7 +1045,7 @@ and server-initiated transfers. They handle the coordination
 of transfer ports, client connections, and the actual file 
 data transfer operations.*
 
-For built-in file transfers, a nonzero port returned by ``palloc`` is
+For built-in file transfers on the server, a nonzero port returned by ``palloc`` is
 best-effort. If a sender's local ``bind`` or ``connect`` reports a port
 conflict, it retries with an OS-assigned source port. If a receive or relay
 listener's ``bind`` conflicts, it binds port ``0`` and advertises the actual
