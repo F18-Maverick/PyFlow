@@ -31,7 +31,7 @@ The behaviour of these methods depends on the value of the
 ``is_hand_alloc_port`` flag:
 
 - **Automatic mode** (``is_hand_alloc_port`` false, the
-  default): ``palloc()``
+  server default): ``palloc()``
   returns ``0``. When used in a socket ``bind()`` call,
   the operating system
   automatically assigns a free ephemeral port.
@@ -46,8 +46,8 @@ The behaviour of these methods depends on the value of the
 argument (``is_hand_alloc_port=False`` by default).
 ``TCP_Client_Base`` has no such argument: its
 ``is_hand_alloc_port`` attribute starts as ``None``
-(automatic mode) and is set by the server's port-range
-announcement, see :ref:`client-range-configuration`.
+(policy not yet known) on every control connection. The first valid
+announcement selects the mode; see :ref:`client-range-configuration`.
 
 Automatic mode is strongly recommended for most
 applications because it avoids
@@ -63,13 +63,14 @@ Manual Allocation Range
 -----------------------
 
 When manual mode is enabled, the allocatable port range is
-determined by three
-parameters set during class initialisation:
+determined by three values. The server sets them at initialisation;
+the client receives the range count for each control connection:
 
-- ``port`` – the main server or client port (e.g.,
-  65432).
+- ``port`` – the local range base in the formulas below (e.g., 65432).
+  A client prefers the server's port as its base, but can register its
+  range elsewhere without changing the remote ``client.port``.
 - ``port_add_step`` – the step size for
-  incrementing/decrementing ports.
+  incrementing/decrementing ports. It must be positive on a manual client.
 - ``port_range_num`` – the total number of steps to scan
   in each direction.
 
@@ -86,7 +87,7 @@ the allocatable ports range from ``65432 - 100 = 65332``
 up to
 ``65432 + 1 + 100 = 65533``.
 
-Two independent allocation “directions” are maintained:
+Two independent allocation “directions” are maintained. On the server:
 
 - **Additive allocation** – the cursor starts at ``port+1``
   and is advanced by ``port_add_step`` *before* the port is
@@ -100,11 +101,10 @@ Two independent allocation “directions” are maintained:
 - **Subtractive allocation** – starts from ``port`` and
   moves downward by
   ``port_add_step`` each time (first returned port:
-  ``port - port_add_step``), down to (but not
-  including) ``min_port``. Its fallback scan starts at
-  ``port`` itself.
+  ``port - port_add_step``). Its fallback scan starts at ``port`` itself
+  and stops before ``min_port``.
 
-The two directions use separate locks and separate current
+On the server the two directions use separate locks and separate current
 position pointers,
 allowing two concurrent allocations to proceed in opposite
 directions without
@@ -122,14 +122,15 @@ returned immediately. Otherwise, it tries subtractive
 allocation. If
 subtractive allocation also
 fails (meaning no ports are available in either direction),
-the loop waits 0.1 seconds for a port to come back and
+the server waits 0.1 seconds for a port to come back and
 retries. Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
+On a client with a registered range, returning a port wakes waiting callers.
 
 In automatic mode ``palloc()`` returns ``0`` without waiting for a port.
 Check for client cancellation with ``port is None``: zero is a valid bind argument.
 
-Additive allocation works as follows:
+On the server, additive allocation works as follows:
 
 - If the next additive step would exceed the maximum
   allowed value, the
@@ -150,12 +151,15 @@ Subtractive allocation works symmetrically, scanning
 downward from ``port`` to
 (but not including) ``min_port``.
 
+The client uses the same starting cursors and step size relative to its local
+base, but its fallback scans include ``max_port`` and ``min_port``.
+
 .. _pfree-behaviour:
 
 pfree() Behaviour in Manual Mode
 --------------------------------
 
-When a port is released via ``pfree(port)``:
+On the server, when a port is released via ``pfree(port)``:
 
 - The port is removed from the global allocated list (if
   present).
@@ -168,6 +172,12 @@ These pointer adjustments occur regardless of which
 direction originally
 allocated the port. This allows freed ports to be reused
 in future allocations.
+
+On the client, returning an active loan adjusts only the cursor for that
+direction. A port from a retired session goes back to its original registration,
+even if the new session uses automatic mode. Close the socket and return each
+concrete loan once on the same client. After the number is lent again, a second
+``pfree`` with the old number could release someone else's loan.
 
 .. _persistence-and-file-locks:
 
@@ -188,8 +198,8 @@ directory.
   is_running, pid) plus the ``started_at`` timestamp of
   the entry.
 - **Client**: ``clients_port_info.log`` stores similar
-  information for client
-  instances.
+  information for each registered client control session. Its ``port`` field
+  records the local base, not necessarily the remote server port.
 
 ``is_running`` is written once, when the entry is created;
 ``pid`` is the process that owns the range and is what the
@@ -214,51 +224,55 @@ information, and the allocator waits for it to disappear.
 
 The file carries no owner and no timestamp: an instance
 that is killed while it holds the lock leaves it behind, and
-every later manual-mode instance waits for it indefinitely.
+later manual registrations can wait indefinitely for it. A waiting client
+stops trying to register when its control session ends.
 The allocator releases the lock in a ``finally`` block, so a
 failed allocation does not leak it; only a hard kill between
 the lock and the unlock does. After confirming no live allocator owns it,
 delete the stale file to clear it; the lock and unlock helpers are not public APIs.
 
-When a new server or client instance is created with
-manual allocation enabled,
-its range is initialised using the persistent log:
+A manual server registers its range when the instance is created; a client
+registers after accepting a numeric range announcement. Both use the persistent log:
 
 - If the log file does not exist, a new list is created
   with the current
   instance as the first entry.
 - If the log file exists, the list of previous instances
-  is read. The next
-  instance ID is the previous ID + 1.
-- If the user‑supplied port falls into a band one full
+  is read. The server uses the previous ID + 1; the client uses one more
+  than the largest remaining client ID, or zero if none remain.
+- On the server, if the user‑supplied port falls into a band one full
   range around the last recorded instance — that is,
   between ``last.min_port - port_add_step * port_range_num - 1``
   and ``last.max_port + port_add_step * port_range_num + 1``
   — it is moved to the fixed value
   ``last.max_port + port_add_step * port_range_num + 1`` to
   prevent overlap.
+- The client checks all live client registrations for a complete gap, first
+  at or above the preferred interval, then below it. If no interval fits, it waits without
+  registering a partial range or reconnecting; the control reader stays responsive.
 - Entries whose owning process is gone are removed first,
   so a range held by a killed instance is reclaimed here.
   The new instance’s information is then appended to the
   list and the list is written back. Its entry survives
-  because its own process is alive. Normal cleanup removes it on a clean stop;
-  an entry from a killed instance is only kept if its pid was reused by an
+  because its own process is alive. Normal cleanup removes the row when the
+  server stops or the client session no longer owns the range; an entry from
+  a killed instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
-Stopping a server removes its range entry. Each client remembers **one**
-reservation: the row ID and the control socket current when it recorded that
-row. Disconnecting or replacing the matching socket releases the remembered
-row and clears the reservation. If a second client then reuses the ID, a
+Stopping a server removes its range entry. A client registration belongs to
+the control socket that obtained it. Disconnecting or replacing that socket
+stops new loans and removes its row immediately **only if no ports are out**.
+If a second client then reuses the ID, a
 late ``close()`` on the first client leaves the second client's row intact.
 When no entries remain, the log file is deleted.
 
-This is not a history of range announcements. A second numeric announcement
-can overwrite the single reservation; the current socket is not proof that
-it originated a delayed announcement.
+Repeating a range announcement does not replace the registration. A delayed
+announcement from a retired socket cannot configure the new session.
 
 Returning one port with ``pfree(port)`` is distinct from releasing the range.
-The client does **not** wait for every borrowed port to come back before
-removing its row. The ID-reuse guarantee applies to these releases in sequence;
+An old row stays registered until its last port is returned. Meanwhile a new
+session can register a different, non-overlapping range. Returning an old loan
+does not release the new row. The ID-reuse guarantee applies to these releases in sequence;
 it is not a guarantee of atomic allocation by simultaneous processes.
 
 .. _client-range-configuration:
@@ -280,23 +294,21 @@ is sent instead when the server runs with
 connection that just joined; the range is fixed for the
 server's lifetime.
 
-The client’s ``handle_server_command`` processes this:
+The client's ``handle_server_command`` accepts the first valid notice on that connection:
 
 - If the value is ``"NO_LIMIT"``, the client sets
   ``is_hand_alloc_port=False``
   (automatic mode).
-- Otherwise, it sets ``is_hand_alloc_port=True``, keeps
-  the value in ``each_client_port_range`` and
-  calls its internal
-  initialisation routine with the received range, using
-  its own ``port`` (the
-  server port it connected to) as the base.
+- A positive integer sets ``is_hand_alloc_port=True`` and is kept in
+  ``each_client_port_range``. Registration proceeds in the background using
+  the server port as the **preferred** local base.
+- Invalid notices (including a count of zero) do not select a policy. A
+  duplicate does nothing; a conflicting later notice is logged and ignored.
 
 This allows the server to control the port‑allocation
 policy for all connected
-clients uniformly. Until that message arrives (and whenever
-the server runs in automatic mode) the client stays in
-automatic mode.
+clients uniformly. Until a valid notice arrives, a borrow waits; only an
+explicit ``NO_LIMIT`` permits the client to return ``0``.
 
 .. _api-definitions:
 
@@ -330,10 +342,12 @@ do not call ``alloc_port``, ``free_port``, ``hand_alloc_port`` or ``hand_free_po
 ### Client‑Side Port Allocation APIs
 
 The client provides the same public methods: ``palloc()`` and ``pfree(port)``.
+Calling ``palloc()`` on a new client before its first connection raises
+``RuntimeError``. On a live session it can wait for the announcement, the
+manual range, or a free port. Do not make a blocking borrow on the control
+reader: the reader must be free to process the announcement or disconnect.
 
-Additionally, the client receives the range from the
-server via the
-``/client_alloc_port_range`` command.
+Ordinary loss of that session cancels a pending borrow (``None``).
 
 .. _port-allocation-api-summary:
 

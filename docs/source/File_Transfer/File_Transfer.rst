@@ -659,12 +659,9 @@ Two modes are available:
   are drawn from a
   configurable range ``[self.min_port, self.max_port]``
   with a step size
-  ``port_add_step``. The server sends the allowed
-  range to each client that connects
-  via
-  ``/client_alloc_port_range``, and clients then use the
-  same manual allocation
-  logic. See
+  ``port_add_step``. The server sends the range **count** to each connecting
+  client via ``/client_alloc_port_range``. Until the first valid announcement,
+  the client waits for policy. See
   :doc:`../Port_Allocation/Port_Allocation` for the range record and the
   retry behaviour.
 

@@ -226,7 +226,9 @@ For shutting down the client, the `close` method is defined as:
 
 ``close()`` is terminal for the client instance. It stops listener delivery,
 retires either a socket still being connected or the published control session,
-and releases the active session's transfer resources and manual port range.
+and releases the active session's built-in transfer resources. A manual range
+stops issuing ports at that point; if any ports are still on loan, its registration
+remains until the last one is returned.
 An external caller waits for accepted custom workers
 and the receive thread, then flushes the record stores. The wait has no timeout: a
 handler that does not leave a socket wait or otherwise return can keep `close()`
@@ -283,14 +285,16 @@ connection and is responsible for:
 
     def handle_server_command(
         self: Self,
-        command: Any) -> None:
+        command: Any,
+        control_socket: Any=None) -> None:
         ...
 
 In `handle_server_command`, the client processes built-in 
 commands sent by the server, such as:
 
-- ``/client_alloc_port_range``: configures the client's manual 
-  port allocation range from the line the server sends it on connect.
+- ``/client_alloc_port_range``: selects the port policy for the connection
+  that received the line. If dispatching a delayed line, pass its original
+  ``control_socket``; omitting it means the current socket.
 - ``/server_file_transfer_port <port> <fid> <stamp>``: four-token listener reply,
   dispatched only to the registered actual control socket and FID. Unmatched or
   late replies are discarded without cache or fallback. Each negotiation has one
@@ -777,9 +781,9 @@ but use `self.client_host` as the local binding address.
 `create_temporary_server` binds to ``(self.client_host, port)``. 
 If ``port`` is ``None``, it calls ``self.palloc()`` to obtain 
 a port (``0`` in automatic mode, letting the OS choose, or a range
-port in manual mode) and raises ``RuntimeError`` when no port can be
-allocated. It 
-returns a tuple ``(port, server_thread, stop_event)``.
+port in manual mode). A full manual range means wait, not failure. If the
+borrow is cancelled by ordinary session loss, setup raises ``RuntimeError``.
+It returns a tuple ``(port, server_thread, stop_event)``.
 
 .. code-block:: python
 
@@ -976,42 +980,48 @@ or manually within a configured range.
 
 To configure the port allocation mode, the client reads the
 ``/client_alloc_port_range`` line the server sends it right after
-the connection is accepted. 
-When the server sends that command with a number, the client 
-sets ``self.is_hand_alloc_port = True`` and configures the 
-range. If the server sends ``NO_LIMIT``, the client uses 
-automatic allocation (return 0 from allocation calls).
+the connection is accepted. Each new connection starts with its policy pending.
+The first valid announcement selects the mode: a positive count sets
+``self.is_hand_alloc_port = True`` and starts range registration; ``NO_LIMIT``
+selects automatic mode (return ``0``).
+An invalid notice leaves the policy unchanged. Repeats do not register twice;
+a conflicting notice is logged and ignored. Notices from a retired socket do not apply.
 
-In manual allocation mode, the port range is determined 
-by the server's broadcast value. The client maintains its 
-own range based on ``self.port`` (the server port) and 
-the received range. The minimum allocatable port is 
-``self.port - self.port_add_step * each_client_port_range``, 
-and the maximum is 
-``self.port + 1 + self.port_add_step * each_client_port_range``.
+In manual mode the server announces the number of steps in each direction,
+not a set of port numbers. The client prefers ``self.port`` (the server port)
+as its local ``base``. If necessary it moves the local range, not the remote
+address used for transfers or reconnects. Its lower and upper bounds are
+``base - self.port_add_step * each_client_port_range`` and
+``base + 1 + self.port_add_step * each_client_port_range``.
 
 The main methods for port allocation are:
 
 .. code-block:: python
 
-    def palloc(self: Self) -> int:
+    def palloc(self: Self) -> int | None:
         ...
 
-``palloc()`` returns an available port (zero for automatic mode or a concrete
-port from the manual range). It tries the additive direction first, then the
-subtractive one.
+On a new client, calling ``palloc()`` before connecting raises ``RuntimeError``.
+On a live connection it waits for policy, a complete manual range, or a free
+port. Only ``NO_LIMIT`` returns ``0``. In manual mode it tries the additive
+direction first, then the subtractive one.
+Do not block the control reader in a synchronous listener waiting for allocation.
+
+If the original session ends normally while waiting, ``palloc()`` returns
+``None``.
 
 .. code-block:: python
 
     def pfree(
         self: Self,
-        port: int) -> None|int:
+        port: int) -> None:
         ...
 
-`pfree` releases a previously allocated port. In manual 
-mode, it removes the port from the internal list and 
-adjusts the latest port pointers. In automatic mode, 
-it does nothing.
+``pfree(port)`` releases a previously borrowed port, not the socket. For an
+active manual range it removes the number and adjusts the corresponding cursor.
+Return a concrete loan once on the same client, even after reconnect: the last
+return from a retired range releases its registration, not the new range.
+``pfree(0)`` does nothing.
 
 As with the server, the automatic mode (returning 0) is 
 recommended for most use cases because it avoids port 
