@@ -94,12 +94,109 @@ def _replacement(record, loans, actual):
     assert first != second == actual
 
 
+def test_bound_socket_retries_in_range_and_outlives_control(port_session, returned, monkeypatch):
+    client, control, record = _session(port_session)
+    with socket.socket() as thief:
+        loans = _steal_first(client, monkeypatch, thief)
+        with pytest.raises(ValueError, match="leave the context"):
+            with client.create_bound_socket() as sock:
+                actual = sock.getsockname()[1]
+                _replacement(record, loans, actual)
+                _retire(client, control)
+                assert returned == loans[:1] and record.exists()
+                sock.listen(1)
+                with (
+                    socket.create_connection((HOST, actual), TIMEOUT) as peer,
+                    sock.accept()[0] as accepted,
+                ):
+                    peer.sendall(b"A")
+                    assert accepted.recv(1) == b"A"
+                raise ValueError("leave the context")
+        sock.close()  # explicit close after exceptional context exit must not return the loan twice
+        assert returned == loans and not record.exists()
+
+
+@pytest.mark.parametrize("policy", [16, "NO_LIMIT"], ids=["manual", "os"])
+def test_bound_socket_cannot_finish_on_a_replacement_session(
+    port_session, returned, monkeypatch, policy
+):
+    client, peer, record = _session(port_session, policy)
+    allocate = client.palloc
+    allocated = []
+
+    def retire_after_borrow():
+        port = allocate()
+        allocated.append(port)
+        _retire(client, peer)
+        port_session[1]("NO_LIMIT")
+        return port
+
+    monkeypatch.setattr(client, "palloc", retire_after_borrow)
+    with pytest.raises(RuntimeError, match="No available port"), client.create_bound_socket():
+        pytest.fail("setup returned a socket for a retired session")
+    assert returned == [port for port in allocated if port] and not record.exists()
+
+
 def _listener():
     sock = socket.socket()
     sock.bind((HOST, 0))
     sock.listen()
     sock.settimeout(TIMEOUT)
     return sock
+
+
+@pytest.mark.parametrize("source", ["manual", "os", "fixed_hook"])
+def test_bound_socket_explicit_close_returns_only_its_loan(
+    port_session, returned, monkeypatch, source
+):
+    client, control, record = _session(port_session, "NO_LIMIT" if source == "os" else 16)
+    with ExitStack() as cleanup, _listener() as target:
+        caller_port = None
+        if source == "fixed_hook":
+            caller_port = background_call(client.palloc).result(TIMEOUT)
+            cleanup.callback(client.pfree, caller_port)
+            monkeypatch.setattr(client, "palloc", lambda: caller_port)
+
+        sock = client.create_bound_socket()
+        cleanup.callback(sock.close)
+        actual = sock.getsockname()[1]
+        assert actual > 0 and (caller_port is None or actual == caller_port)
+        sock.settimeout(TIMEOUT)
+        sock.connect(target.getsockname())
+        with target.accept()[0] as peer, sock.makefile("rb") as stream:
+            assert peer.getpeername()[1] == actual
+            _retire(client, control)
+            sock.close()
+            assert returned == [] and record.exists() == (source != "os")
+            peer.sendall(b"B")
+            assert stream.read(1) == b"B"  # the stream still owns the descriptor
+        assert returned == ([actual] if source == "manual" else [])
+        assert record.exists() == (caller_port is not None)
+    assert not record.exists()
+
+
+def test_bound_socket_rolls_back_non_conflict_bind_error(port_session, returned, monkeypatch):
+    client, control, record = _session(port_session)
+    allocate = client.palloc
+    failed = []
+
+    def fail_bind(sock, address):
+        failed.append((sock, address[1]))
+        raise OSError(errno.EIO, "injected bind error")
+
+    def borrow_then_fail_bind():
+        port = allocate()  # the real allocator probe succeeded
+        monkeypatch.setattr(socket.socket, "bind", fail_bind)
+        return port
+
+    monkeypatch.setattr(client, "palloc", borrow_then_fail_bind)
+    with pytest.raises(OSError) as caught:
+        client.create_bound_socket()
+    (sock, port), = failed
+    assert caught.value.errno == errno.EIO and sock.fileno() == -1
+    assert returned == [port]
+    _retire(client, control)
+    assert not record.exists()
 
 
 @pytest.mark.parametrize("direction", ["upload", "download"])
