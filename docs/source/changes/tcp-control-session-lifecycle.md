@@ -33,5 +33,7 @@ See the [Client API](../Network_APIs/TCP_Client_APIs.rst). There is no change to
 - **Independent callers (`c99bf2f`).** A listener that starts a separate thread for independent work no longer binds that thread's `palloc()` call to the listener's transfer session, even on Python builds that copy thread context by default.
 - **Bound extension sockets.** Prefer `client.create_bound_socket()` when an extension needs to listen or connect. Use `with` or `close()` to return its manual loan. A separate `palloc()` still returns only a number: passing it to a low-level file transfer retains fixed-port fallback on a local port conflict.
 - **Temporary listener port (Client and Server).** `create_temporary_server()` now returns the actual listening port as its first tuple item. Binding to `0` no longer returns `0`; peers can connect using the returned port. This does not change port borrowing or cleanup.
+- **Failed range cleanup.** If an empty range cannot be unregistered during disconnect, the Client retains the registration for a later cleanup attempt. The failure does not replace the original port error or prevent the disconnect progress snapshot.
+- **Temporary outbound streams.** A Client temporary outbound socket that borrowed a manual port now keeps it until the socket and its last `makefile()` stream close. Worker exit alone does not return the loan; descriptor transfer is unsupported for that socket.
 
 See the [port allocation guide](../Port_Allocation/Port_Allocation.rst) and the [Client API](../Network_APIs/TCP_Client_APIs.rst).

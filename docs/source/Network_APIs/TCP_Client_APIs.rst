@@ -805,10 +805,13 @@ session's range. If allocation is cancelled, it closes the pending socket and
 raises ``RuntimeError`` without connecting. On success it returns a tuple
 ``(client_sock, recv_thread, stop_event)``.
 
-Both helpers return a manual port they borrowed if setup fails or when their
-worker closes the socket (including EOF on the outbound connection). An already
-open extension socket can outlive its control session. Setting ``stop_event``
-requests shutdown; join the returned thread to wait for cleanup. An explicit
+Both helpers roll back their manual loan if setup fails. An established extension
+socket can outlive its control session. Setting ``stop_event`` requests shutdown;
+joining the worker waits for its call to ``close()``, not for streams held by the
+extension. For a temporary outbound socket with a manual loan, that loan is
+returned only after both the socket and all its ``makefile()`` streams close,
+even if the worker has already seen EOF. Do not call ``pfree()`` for this loan.
+Such sockets do not support ``dup()``, ``detach()`` or Windows ``share()``. An explicit
 ``port`` or ``bind_port`` is bound directly, not borrowed or returned on the
 caller's behalf. Likewise, an override of ``palloc()`` that supplies a number
 without taking a loan from the client registry must manage its own return.
@@ -1070,6 +1073,10 @@ If the original session ends normally while waiting, ``palloc()`` returns
 a registry read fails), its borrowers get that exception, not ``None``. If a
 registered range becomes entirely privileged, borrowers get ``PermissionError``.
 Both errors retire the affected connection; neither changes the policy of a new one.
+If removing the old range from the registry also fails, the client logs the
+cleanup error and keeps the registration for a later close or reconnect to retry.
+The original port error is preserved, and disconnect still saves transfer
+progress if the progress file is writable.
 
 Submitted transfers keep their original session when borrowing. A new thread
 started by a listener for independent work uses the current connection when
