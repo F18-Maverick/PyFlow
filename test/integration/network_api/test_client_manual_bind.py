@@ -329,8 +329,8 @@ def test_temporary_outbound_returns_only_its_loan(
     client, control, record = _session(port_session, "NO_LIMIT" if source == "os" else 16)
     original_row = record.read_bytes() if record.exists() else None
     with ExitStack() as stack:
-        caller_port, loans = _prepare_extension_source(client, source, monkeypatch, stack)
         listener = stack.enter_context(_listener())
+        caller_port, loans = _prepare_extension_source(client, source, monkeypatch, stack)
         explicit = caller_port if source == "explicit" else None
         sock, worker, stop = background_call(
             client.create_temporary_client, *listener.getsockname(), explicit
