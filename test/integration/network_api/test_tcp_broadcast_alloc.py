@@ -1,6 +1,7 @@
 """Integration tests for TCP broadcast and public port allocation."""
 
 import ast
+import json
 import os
 import socket
 import threading
@@ -325,6 +326,39 @@ def test_privileged_only_candidate_range_stays_pending_until_a_gap_opens(
         client.pfree(port)
         peer.close()
     assert ast.literal_eval(record.read_text()) == [blocker]
+    connect_peer("NO_LIMIT")
+    assert background_call(client.palloc).result(timeout=5) == 0
+
+
+def test_port_failure_saves_progress_before_busy_reader_returns(port_session, monkeypatch, tmp_path):
+    client, connect = port_session
+    peer = connect(4)
+    port = background_call(client.palloc).result(timeout=5)
+    assert port is not None and port > 0
+    client.pfree(port)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_reader(*_):
+        entered.set()
+        assert release.wait(10)
+
+    client.register_command("/hold_reader", hold_reader, "server")
+    peer.sendall(b"/hold_reader\n")
+    try:
+        assert entered.wait(5)
+        partial = tmp_path / "partial.bin"
+        partial.write_bytes(b"ab")
+        control, address = client.client_socket, peer.getsockname()
+        client.file_recv_progress[41] = [2, 5, None, str(partial), address]
+        monkeypatch.setattr(connect_tcp, "_first_unprivileged_port", lambda _host: 65536)
+        with pytest.raises(PermissionError):
+            background_call(client.palloc).result(timeout=5)
+        assert control.fileno() == -1
+        # The reader cannot have flushed this row, and neither close nor reconnect has run.
+        saved = json.loads(Path(client.file_trans_progress_file).read_text(encoding="utf-8"))
+        assert saved["download"]["41"] == [2, 5, None, str(partial), list(address)]
+    finally:
+        release.set()
 
 
 # ---- interactive console ----------------------------------------------------
