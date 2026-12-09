@@ -8632,8 +8632,8 @@ class TCP_Client_Base:  # TCP client class
             os.mkdir(self.project_temp_info_dir)
         self.all_allocated_ports_list = []
         self._port_range_lock = threading.Condition()  # serializes registry I/O, never held by a borrower
-        self._port_reservation = None  # (control socket, record ID), only while owned
-        self._retired_port_loans = {}  # record ID -> ports still out after disconnect
+        self._port_reservation = None  # (control socket, original registry row)
+        self._retired_port_loans = {}  # socket -> (row, ports); empty ports await unregister
         self._port_registration_errors = weakref.WeakKeyDictionary()  # control socket -> traceback-free error
         self._privileged_port_sessions = weakref.WeakSet()
         self._port_session = None  # closed to new loans before retiring the socket
@@ -9680,18 +9680,32 @@ class TCP_Client_Base:  # TCP client class
             self._log_exc()
             self._release_client_socket(control_socket)
 
-    def _free_port(self, record_id):
-        """Unregister an empty range under the existing file-lock protocol."""
-        while self._is_client_port_temp_info_file_locked():
-            time.sleep(0.1)
-        self._client_port_temp_info_file_lock()
+    def _free_port(self, record, *, defer_unregister=False):
+        """Unregister the original row; return False only for a deferred cleanup error."""
         try:
-            self._hand_free_port(record_id)
-        finally:
-            self._client_port_temp_info_file_unlock()
+            while self._is_client_port_temp_info_file_locked():
+                time.sleep(0.1)
+            self._client_port_temp_info_file_lock()
+            try:
+                self._hand_free_port(record)
+            finally:
+                self._client_port_temp_info_file_unlock()
+        except Exception as exc:
+            if not defer_unregister:
+                raise
+            self._log(f"could not unregister client port range {record['client_id']}: {exc}")
+            self._log_exc()
+            return False
         self._port_range_lock.notify_all()
+        return True
 
-    def _release_port_range(self, control_socket):
+    def _retry_retired_port_cleanup(self):
+        with self._port_range_lock:
+            for sock, (record, ports) in list(self._retired_port_loans.items()):
+                if not ports and self._free_port(record, defer_unregister=True):
+                    del self._retired_port_loans[sock]
+
+    def _release_port_range(self, control_socket, *, defer_unregister=False):
         with self._port_range_lock:
             self._port_range_lock.notify_all()  # cancel any pending registration
             with self._connection_changed:
@@ -9699,13 +9713,13 @@ class TCP_Client_Base:  # TCP client class
                 if reservation is None or reservation[0] is not control_socket:
                     return
                 if self.all_allocated_ports_list:
-                    self._retired_port_loans[reservation[1]] = self.all_allocated_ports_list
+                    self._retired_port_loans[control_socket] = (reservation[1], self.all_allocated_ports_list)
                     self.all_allocated_ports_list = []
                     self._port_reservation = None
                     return
-            self._free_port(reservation[1])
-            with self._connection_changed:
-                self._port_reservation = None
+            if self._free_port(reservation[1], defer_unregister=defer_unregister):
+                with self._connection_changed:
+                    self._port_reservation = None
 
     def _client_port_temp_info_file_lock(self):
         """Create the lock file that reserves the client port range for this process."""
@@ -9763,11 +9777,12 @@ class TCP_Client_Base:  # TCP client class
 
         record_id = max((entry["client_id"] for entry in entries), default=-1) + 1
         base = low + radius
-        entries.append({
+        record = {
             "client_id": record_id, "host": self.host, "port": base,
             "min_port": low, "max_port": low + span, "is_running": True,
             "pid": os.getpid(), "started_at": time.time(),
-        })
+        }
+        entries.append(record)
         with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
             f.write(str(entries))
         with self._connection_changed:
@@ -9778,25 +9793,22 @@ class TCP_Client_Base:  # TCP client class
                 self._port_base = self.minus_latest_port = base
                 self.add_latest_port = base + 1
                 self.min_port, self.max_port = low, low + span
-                self._port_reservation = (control_socket, record_id)
+                self._port_reservation = (control_socket, record.copy())
                 self._connection_changed.notify_all()
                 return True
         # Retirement won during I/O. Undo only this write, under the same file lock.
-        self._hand_free_port(record_id)
+        self._hand_free_port(record)
         return True
 
-    def _hand_free_port(self, record_id):
-        """Drop the specified registration, not the current session's mutable ID."""
+    def _hand_free_port(self, record):
+        """Remove only the row we registered, even if its numeric ID has been reused."""
         if os.path.exists(self.port_temp_info_path):
             with open(self.port_temp_info_path, "r", encoding="utf-8") as f:
                 self.client_port_info = ast.literal_eval(f.read())
-            # rebuild instead of deleting by index: other live instances keep
-            # their entries, so this one is not necessarily the last, and a
-            # shrinking list would make the next index run past its end
-            self.client_port_info = [
-                entry for entry in self.client_port_info
-                if entry["client_id"] != record_id
-            ]
+            try:
+                self.client_port_info.remove(record)
+            except ValueError:
+                return  # Already removed: do not rewrite another owner's registry.
             if len(self.client_port_info) == 0:
                 os.remove(self.port_temp_info_path)
             else:
@@ -9930,13 +9942,12 @@ class TCP_Client_Base:  # TCP client class
                 self._connection_changed.notify_all()
                 return
         with self._port_range_lock:
-            for record_id, outstanding in self._retired_port_loans.items():
+            for sock, (record, outstanding) in self._retired_port_loans.items():
                 if port in outstanding:
-                    if len(outstanding) > 1:
-                        outstanding.remove(port)
-                    else:
-                        self._free_port(record_id)
-                        del self._retired_port_loans[record_id]
+                    outstanding.remove(port)  # the return is final even if unregister fails
+                    if not outstanding:
+                        self._free_port(record)
+                        del self._retired_port_loans[sock]
                     return
 
     def _file_palloc(self, first, unavailable):
@@ -10231,6 +10242,7 @@ class TCP_Client_Base:  # TCP client class
                 closed, the attempt failed or mode negotiation closed the connection.
         """
         retired = self._release_client_socket()
+        self._retry_retired_port_cleanup()
         previous_resume = self._resume_thread
         with self._connection_changed:
             if self._stopped:
@@ -12773,8 +12785,11 @@ class TCP_Client_Base:  # TCP client class
         worker. A handler that never returns can block an external close indefinitely.
         Safe to call more than once; a reconnect is not a terminal close.
         """
-        self._custom_executor.close(self._retire_client, self._flush_record_stores,
-                                    join_receiver=self._join_receive_thread)
+        try:
+            self._custom_executor.close(self._retire_client, self._flush_record_stores,
+                                        join_receiver=self._join_receive_thread)
+        finally:
+            self._retry_retired_port_cleanup()  # extensions can outlive the first close()
 
     def _retire_client(self):
         with self._connection_changed:
