@@ -367,6 +367,36 @@ def test_temporary_outbound_returns_only_its_loan(
         assert not record.exists()
 
 
+@pytest.mark.parametrize("end", ["eof", "stop"])
+def test_temporary_outbound_keeps_loan_until_stream_closes(port_session, returned, end):
+    client, control, record = _session(port_session)
+    with _listener() as target:
+        sock, worker, stop = background_call(
+            client.create_temporary_client, *target.getsockname()
+        ).result(TIMEOUT)
+        try:
+            with target.accept()[0] as peer, sock.makefile("wb", buffering=0) as stream:
+                peer.settimeout(TIMEOUT)
+                port = peer.getpeername()[1]
+                registration = record.read_bytes()
+                _retire(client, control)
+                if end == "eof":
+                    peer.shutdown(socket.SHUT_WR)
+                else:
+                    stop.set()
+                worker.join(TIMEOUT)
+                assert not worker.is_alive()
+                stream.write(b"A")
+                assert peer.recv(1) == b"A"
+                assert returned == [] and record.read_bytes() == registration
+            assert returned == [port] and not record.exists()
+        finally:
+            stop.set()
+            sock.close()
+            worker.join(TIMEOUT)
+    assert returned == [port]  # closing the socket again did not return a second loan
+
+
 @pytest.mark.parametrize("kind", ["listener", "outbound"])
 def test_extension_setup_failure_returns_replacement(port_session, returned, monkeypatch, kind):
     client, control, record = _session(port_session)
