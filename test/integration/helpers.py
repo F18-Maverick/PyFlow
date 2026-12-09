@@ -3,7 +3,23 @@
 import collections
 import errno
 import socket
+import threading
 import time
+from concurrent.futures import Future
+
+
+def background_call(operation, *args):
+    """Observe a potentially blocking operation with result(timeout), including its exception."""
+    result = Future()
+
+    def run():
+        try:
+            result.set_result(operation(*args))
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True).start()
+    return result
 
 
 def wait_until(predicate, timeout=5.0, interval=0.05):

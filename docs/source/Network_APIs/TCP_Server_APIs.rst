@@ -918,10 +918,11 @@ are defined as:
     def create_temporary_server(self, handler, port=None, max_connections=1)
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None)
 
-``create_temporary_server`` returns ``(port, thread, stop_event)``: the bound
-port (``palloc()`` picks one when ``port`` is None), the accept-loop thread
-and an event whose ``set()`` stops the loop and frees the port. It raises
-``RuntimeError`` when ``port`` is None and no port can be allocated.
+``create_temporary_server`` returns ``(port, thread, stop_event)``: the actual
+listening port, the accept-loop thread and an event that stops the loop and
+frees the port. Passing ``port=None`` uses ``palloc()`` and raises ``RuntimeError``
+if no port can be allocated. If the bind port is ``0`` (explicitly or via
+``palloc()``), the returned port is the nonzero port chosen by the OS.
 
 ``create_temporary_client`` returns ``(client_socket, thread, stop_event)``:
 the connected socket, the receiver thread and an event whose ``set()`` ends
@@ -1045,7 +1046,7 @@ and server-initiated transfers. They handle the coordination
 of transfer ports, client connections, and the actual file 
 data transfer operations.*
 
-For built-in file transfers, a nonzero port returned by ``palloc`` is
+For built-in file transfers on the server, a nonzero port returned by ``palloc`` is
 best-effort. If a sender's local ``bind`` or ``connect`` reports a port
 conflict, it retries with an OS-assigned source port. If a receive or relay
 listener's ``bind`` conflicts, it binds port ``0`` and advertises the actual
@@ -1140,24 +1141,16 @@ There are some relevant methods that can be used:
 
     def palloc(self)
     def pfree(self, port)
-    def file_palloc(self)
-    def file_pfree(self, port)
-    def spy_palloc(self)
-    def spy_pfree(self, port)
-    def alloc_port(self, port_add_step, port_range_num)
-    def free_port(self)
-    def hand_alloc_port(self, port_add_step, port_range_num)
-    def hand_free_port(self)
 
 The `palloc` method allows you to get a port. When
 using this function, you don't need to worry about
 the port allocation mode, because an allocation mode
 detector is already implemented in this method.
-`file_palloc`/`file_pfree` operate on the additive
-direction of the range, `spy_palloc`/`spy_pfree` on the
-subtractive one, and `alloc_port`/`free_port` reserve and
-release the instance's range in the persistent log
-(no-ops in automatic mode).
+The former ``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree``
+(subtractive) methods are no longer public; use ``palloc()`` and ``pfree(port)``
+instead. The server itself reserves and releases its range in the persistent
+log at setup and stop (no-ops in automatic mode). Do not call the old
+``alloc_port``/``free_port`` or ``hand_alloc_port``/``hand_free_port`` helpers.
 
 The `pfree` method allows you to free a port. Like the
 `palloc` method, you don't need to worry about the

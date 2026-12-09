@@ -1020,7 +1020,7 @@ def test_server_final_error_keeps_upload_until_successful_resume(
             control_socket=server.clients[receiver]["socket"], crypto=stamp,
             fid=fid, peer=receiver, resume_offset=offset,
         )
-        assert rejected.is_set()
+        assert rejected.wait(timeout=10)
         assert result is False
         assert output.read_bytes() == payload
         assert server.file_upload_progress[key] == [

@@ -1,17 +1,20 @@
 """Real TCP acceptance for custom-executor socket-first shutdown and reconnect."""
 
+import ast
+import builtins
 import errno
+import os
 import select
-import shutil
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from queue import Queue
 
 import pytest
 from helpers import (
+    background_call,
     free_port,
     isolate_instance_files,
     request_transfer_listener,
@@ -19,11 +22,11 @@ from helpers import (
     wait_until,
 )
 
-from PyFlow.network_api import connect_tcp
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 
 HOST = "127.0.0.1"
 WAIT = 10
+pytestmark = pytest.mark.usefixtures("isolated_tcp_files")
 _CLOSED_SOCKET_ERRNOS = {
     errno.EBADF,
     errno.ECONNABORTED,
@@ -34,14 +37,6 @@ _CLOSED_SOCKET_ERRNOS = {
     10057,  # WSAENOTCONN
     10058,  # WSAESHUTDOWN
 }
-
-
-@pytest.fixture(autouse=True)
-def isolate_runtime_files(tmp_path, monkeypatch):
-    """Keep real manual-port and progress files inside this test's temp directory."""
-    command_table = Path(connect_tcp.__file__).with_name("decode_command_table.json")
-    shutil.copyfile(command_table, tmp_path / command_table.name)
-    monkeypatch.setattr(connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
 
 
 def _server(tmp_path, name, *, port=None, **overrides):
@@ -522,3 +517,209 @@ def test_late_client_close_preserves_reassigned_port_range(tmp_path):
         _stop_server(server, thread)
     assert not Path(server.port_temp_info_path).exists()
     assert not Path(server.server_port_lock_file).exists()
+
+
+def _disconnect(client, peer):
+    peer.shutdown(socket.SHUT_RDWR)
+    client.receive_thread.join(WAIT)
+    assert not client.receive_thread.is_alive()
+
+
+@contextmanager
+def _manual_loan(client):
+    port = background_call(client.palloc).result(timeout=WAIT)
+    assert port is not None and port > 0
+    try:
+        yield port
+    finally:
+        client.pfree(port)
+
+
+def test_retired_port_range_waits_for_old_loans_and_can_be_reused(port_session):
+    client, connect = port_session
+    remote = client.host, client.port
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    peer_a = connect(128)
+    with ExitStack() as session_b:
+        with _manual_loan(client):  # last loan keeps A's row alive
+            with _manual_loan(client) as port, socket.socket() as listener:
+                listener.bind((client.client_host, port))
+                listener.listen(1)
+                listener.settimeout(WAIT)
+                old_row, = ast.literal_eval(record.read_text())
+                _disconnect(client, peer_a)
+                assert ast.literal_eval(record.read_text()) == [old_row]
+
+                peer_b = connect(128)
+                new_port = session_b.enter_context(_manual_loan(client))
+                still_old, new_row = ast.literal_eval(record.read_text())
+                assert still_old == old_row and old_row["client_id"] != new_row["client_id"]
+                assert (old_row["max_port"] < new_row["min_port"]
+                        or new_row["max_port"] < old_row["min_port"])
+                assert new_row["min_port"] <= new_port <= new_row["max_port"]
+                assert client.client_socket.getpeername() == (client.host, client.port) == remote
+                with socket.create_connection(listener.getsockname(), WAIT) as caller:
+                    with closing(listener.accept()[0]) as accepted:
+                        caller.sendall(b"A")
+                        assert accepted.recv(1) == b"A"
+            assert ast.literal_eval(record.read_text()) == [old_row, new_row]
+        assert ast.literal_eval(record.read_text()) == [new_row]
+        _disconnect(client, peer_b)
+
+        # B's local base moved. The next dial must still reach the original peer;
+        # it can take A's range while B retains its own outstanding loan.
+        connect(128)
+        with _manual_loan(client) as reused:
+            still_b, reused_row = ast.literal_eval(record.read_text())
+            assert still_b == new_row
+            assert (reused_row["min_port"], reused_row["max_port"]) == (
+                old_row["min_port"], old_row["max_port"]
+            )
+            assert old_row["min_port"] <= reused <= old_row["max_port"]
+            assert client.client_socket.getpeername() == remote
+        client.close()
+        assert ast.literal_eval(record.read_text()) == [new_row]
+    assert not record.exists() and not Path(client.client_port_lock_file).exists()
+
+
+def test_policy_wait_cancels_with_its_session_not_the_replacement(port_session, monkeypatch):
+    client, connect = port_session
+    old_peer = connect()
+    waiting = threading.Event()
+    original_wait = client._connection_changed.wait
+
+    def observe_wait(timeout=None):
+        waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(client._connection_changed, "wait", observe_wait)
+    old_borrow = background_call(client.palloc)
+    assert waiting.wait(WAIT)
+    _disconnect(client, old_peer)
+    assert old_borrow.result(timeout=WAIT) is None
+    connect("NO_LIMIT")
+    assert background_call(client.palloc).result(timeout=WAIT) == 0
+
+
+@pytest.mark.parametrize("outcome", ["space-freed", "peer-eof", "close"])
+def test_full_registry_keeps_reader_responsive(port_session, monkeypatch, outcome):
+    client, connect = port_session
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    taken = [{"client_id": 7, "min_port": 1, "max_port": 65535, "pid": os.getpid()}]
+    record.write_text(str(taken))
+    peer = connect()
+    no_gap, retry = threading.Event(), threading.Event()
+    wait = client._port_range_lock.wait
+
+    def hold_first_scan(timeout=None):
+        # Stable point after the scan found no gap and released the on-disk lock.
+        no_gap.set()
+        assert retry.wait(WAIT)
+        return wait(timeout)
+
+    monkeypatch.setattr(client._port_range_lock, "wait", hold_first_scan)
+    client.register_command("/range_ping", lambda *_: client.send_message(
+        client.client_socket, "range-pong"), "server")
+    pending = background_call(client.palloc)
+    try:
+        peer.sendall(b"/client_alloc_port_range 16\n")
+        assert no_gap.wait(WAIT)
+        peer.sendall(b"/range_ping\n")
+        with peer.makefile("rb") as stream:
+            assert stream.readline() == b"range-pong\n"
+        assert not pending.done() and ast.literal_eval(record.read_text()) == taken
+        assert not Path(client.client_port_lock_file).exists()
+        if outcome == "space-freed":
+            record.unlink()  # external release, no in-process notification
+    finally:
+        retry.set()
+    if outcome == "space-freed":
+        port = pending.result(timeout=WAIT)
+        row, = ast.literal_eval(record.read_text())
+        assert row["min_port"] <= port <= row["max_port"] and port > 0
+        client.pfree(port)
+        client.close()
+        assert not record.exists()
+    else:
+        if outcome == "peer-eof":
+            _disconnect(client, peer)
+        else:
+            client.close()
+        assert pending.result(timeout=WAIT) is None
+        assert ast.literal_eval(record.read_text()) == taken
+
+
+
+@contextmanager
+def _registration_waiters(client, monkeypatch):
+    """Park two real palloc calls on A. Don't let the second finish until B has borrowed."""
+    parked, release_late = Queue(), threading.Event()
+    condition = client._connection_changed
+    wait = condition.wait
+    local = threading.local()
+
+    def observe_wait(timeout=None):
+        if not hasattr(local, "late"):
+            return wait(timeout)
+        late = local.late
+        del local.late
+        parked.put(late)
+        woke = wait(timeout)
+        if late:
+            condition.release()
+            try:
+                assert release_late.wait(2 * WAIT)
+            finally:
+                condition.acquire()
+        return woke
+
+    def borrow(late):
+        local.late = late
+        return client.palloc()
+
+    monkeypatch.setattr(condition, "wait", observe_wait)
+    early, delayed = (background_call(borrow, late) for late in (False, True))
+    try:
+        assert {parked.get(timeout=WAIT), parked.get(timeout=WAIT)} == {False, True}
+        yield early, delayed
+    finally:
+        release_late.set()
+
+
+@pytest.mark.parametrize("operation", ["r", "w"], ids=["registry-read", "registry-write"])
+def test_registration_io_failure_reaches_waiters_and_does_not_poison_reconnect(
+    port_session, monkeypatch, operation,
+):
+    client, connect = port_session
+    peer = connect()
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    # Get the native OS error for opening a directory, including on Windows.
+    with pytest.raises(OSError) as expected, record.parent.open(operation):
+        pytest.fail("a directory unexpectedly opened as a registry file")
+    if operation == "r":
+        record.mkdir()
+    else:
+        real_open = builtins.open
+
+        def occupy_at_write(path, mode="r", *args, **kwargs):
+            if path == str(record) and mode == "w":
+                assert Path(client.client_port_lock_file).is_file(), "registry writes must hold the lock"
+                record.mkdir()  # the path changed between discovery and the real open()
+            return real_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", occupy_at_write)
+
+    with _registration_waiters(client, monkeypatch) as (early, delayed):
+        peer.sendall(b"/client_alloc_port_range 4\n")
+        first = early.exception(timeout=WAIT)
+        assert type(first) is type(expected.value) and first.errno == expected.value.errno
+        assert first.filename == str(record)
+        client.receive_thread.join(WAIT)
+        assert not client.receive_thread.is_alive()
+        assert not Path(client.client_port_lock_file).exists()
+        record.rmdir()
+        connect("NO_LIMIT")
+        assert background_call(client.palloc).result(timeout=WAIT) == 0
+    second = delayed.exception(timeout=WAIT)
+    assert type(second) is type(first) and second is not first
+    assert (second.errno, second.filename) == (first.errno, str(record))

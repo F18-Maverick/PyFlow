@@ -68,16 +68,22 @@ def wait_until(predicate, timeout=5.0, interval=0.05):
 MANUAL_PORT = 64111
 
 
-def test_manual_port_mode_reserves_a_range_and_records_it_as_live():
+@pytest.fixture
+def manual_registry(tmp_path, monkeypatch):
+    table = Path(_connect_tcp.__file__).with_name("decode_command_table.json")
+    (tmp_path / table.name).write_bytes(table.read_bytes())
+    monkeypatch.setattr(_connect_tcp, "__file__", str(tmp_path / "connect_tcp.py"))
+    directory = tmp_path / ".Flow" / "temp_info"
+    directory.mkdir(parents=True)
+    return directory / "server_port_info.log"
+
+
+def test_manual_port_mode_reserves_a_range_and_records_it_as_live(manual_registry):
     """Build the range record for a manual-mode server without crashing.
 
     The record reports ``is_running``, and an entry marked as not running is
     swept away immediately (which used to leave an empty log behind).
     """
-    # The allocator waits on the lock file until it disappears, and a crashed
-    # manual-mode instance leaves that file behind (see the port-allocation
-    # docs): clear it so the test cannot hang on someone else's leftovers.
-    _clear_temp_info("server_port_lock.lock")
     server = TCP_Server_Base(
         host="127.0.0.1",
         port=MANUAL_PORT,
@@ -95,11 +101,8 @@ def test_manual_port_mode_reserves_a_range_and_records_it_as_live():
         assert own[0]["is_running"] is True
         assert own[0]["max_port"] == server.max_port
     finally:
-        server.free_port()
-    if os.path.exists(server.port_temp_info_path):
-        with open(server.port_temp_info_path, "r", encoding="utf-8") as f:
-            record = ast.literal_eval(f.read())
-        assert all(entry["server_id"] != server.server_num for entry in record)
+        server.stop()
+    assert not manual_registry.exists()
 
 
 def test_palloc_does_not_wait_when_allocation_is_disabled(monkeypatch):
@@ -115,7 +118,7 @@ def test_palloc_does_not_wait_when_allocation_is_disabled(monkeypatch):
     assert sleeps == []
 
 
-def test_palloc_returns_without_waiting_when_a_port_is_free(monkeypatch):
+def test_palloc_returns_without_waiting_when_a_port_is_free(monkeypatch, manual_registry):
     """Return a free port without paying the exhausted-range wait.
 
     The 0.1 s sleep belongs to the retry loop only; a successful allocation
@@ -134,7 +137,7 @@ def test_palloc_returns_without_waiting_when_a_port_is_free(monkeypatch):
         assert port == server.port + 1 + server.port_add_step
         assert sleeps == []
     finally:
-        server.free_port()
+        server.stop()
 
 
 def test_quit_command_replies_and_closes_the_connection():
@@ -192,7 +195,7 @@ def test_stopped_server_refuses_start_without_reopening_config(asynic, tmp_path,
     assert server.delete_config(log.name) and not log.exists()
 
 
-def test_free_port_keeps_other_live_instances():
+def test_stop_keeps_other_live_port_ranges(manual_registry):
     """Stopping one manual-mode server must leave the other records alone.
 
     The record was rewritten by deleting the own entry by index while iterating
@@ -213,27 +216,14 @@ def test_free_port_keeps_other_live_instances():
         # every live holder records its own process, not just the first one
         assert {e["pid"] for e in entries} == {os.getpid()}
 
-        first.free_port()  # the first entry, not the last one
+        first.stop()  # the first entry, not the last one
 
         with open(second.port_temp_info_path, encoding="utf-8") as f:
             left = ast.literal_eval(f.read())
         assert [entry["server_id"] for entry in left] == [second.server_num]
     finally:
-        second.free_port()
-        first.free_port()
-
-def _temp_info_path(name):
-    return os.path.join(
-        os.path.dirname(_connect_tcp.__file__), ".Flow", "temp_info", name
-    )
-
-
-def _clear_temp_info(*names):
-    """Remove leftover lock/record files of an interrupted manual-mode run."""
-    for name in names:
-        path = _temp_info_path(name)
-        if os.path.exists(path):
-            os.remove(path)
+        second.stop()
+        first.stop()
 
 
 def test_port_record_liveness_helpers():
@@ -248,15 +238,13 @@ def test_port_record_liveness_helpers():
     assert _connect_tcp._port_record_stale({"pid": 2**30}) is True
 
 
-def test_dead_holders_are_reclaimed_from_the_port_record():
+def test_dead_holders_are_reclaimed_from_the_port_record(manual_registry):
     """Reclaim the range of a killed instance on the next allocation.
 
-    A killed instance never reaches ``hand_free_port``, so the recorded pid is
+    A killed instance never reaches ``stop()``, so the recorded pid is
     what lets the next instance drop its entry instead of keeping it forever.
     """
-    _clear_temp_info("server_port_info.log", "server_port_lock.lock")
-    record = _temp_info_path("server_port_info.log")
-    with open(record, "w", encoding="utf-8") as f:
+    with manual_registry.open("w", encoding="utf-8") as f:
         f.write(
             str(
                 [
@@ -286,7 +274,7 @@ def test_dead_holders_are_reclaimed_from_the_port_record():
         assert entries[0]["pid"] == os.getpid()
         assert entries[0]["started_at"] > 0
     finally:
-        server.free_port()
+        server.stop()
 
 
 # ---- call_extension_functions ----------------------------------------------
@@ -554,12 +542,12 @@ def test_concurrent_closers_retire_once_and_external_callers_join(endpoint, exte
     owner, close = endpoint
     enter, returned, release, retiring = (threading.Event() for _ in range(4))
     retirements = []
-    free_port = owner.free_port
+    persist = owner._persist_transfer_progress
 
-    def observe_free():
+    def observe_retirement_snapshot():
         retirements.append(threading.current_thread())
         retiring.set()
-        free_port()
+        persist()
 
     def handler():
         enter.wait()
@@ -568,7 +556,7 @@ def test_concurrent_closers_retire_once_and_external_callers_join(endpoint, exte
         release.wait()
         return threading.current_thread()
 
-    monkeypatch.setattr(owner, "free_port", observe_free)
+    monkeypatch.setattr(owner, "_persist_transfer_progress", observe_retirement_snapshot)
     with ThreadPoolExecutor(max_workers=2) as callers:
         task = owner.submit_task(handler)
         try:

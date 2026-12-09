@@ -226,7 +226,9 @@ For shutting down the client, the `close` method is defined as:
 
 ``close()`` is terminal for the client instance. It stops listener delivery,
 retires either a socket still being connected or the published control session,
-and releases the active session's transfer resources and manual port range.
+and releases the active session's built-in transfer resources. A manual range
+stops issuing ports at that point; if any ports are still on loan, its registration
+remains until the last one is returned.
 An external caller waits for accepted custom workers
 and the receive thread, then flushes the record stores. The wait has no timeout: a
 handler that does not leave a socket wait or otherwise return can keep `close()`
@@ -283,14 +285,16 @@ connection and is responsible for:
 
     def handle_server_command(
         self: Self,
-        command: Any) -> None:
+        command: Any,
+        control_socket: Any=None) -> None:
         ...
 
 In `handle_server_command`, the client processes built-in 
 commands sent by the server, such as:
 
-- ``/client_alloc_port_range``: configures the client's manual 
-  port allocation range from the line the server sends it on connect.
+- ``/client_alloc_port_range``: selects the port policy for the connection
+  that received the line. If dispatching a delayed line, pass its original
+  ``control_socket``; omitting it means the current socket.
 - ``/server_file_transfer_port <port> <fid> <stamp>``: four-token listener reply,
   dispatched only to the registered actual control socket and FID. Unmatched or
   late replies are discarded without cache or fallback. Each negotiation has one
@@ -777,9 +781,11 @@ but use `self.client_host` as the local binding address.
 `create_temporary_server` binds to ``(self.client_host, port)``. 
 If ``port`` is ``None``, it calls ``self.palloc()`` to obtain 
 a port (``0`` in automatic mode, letting the OS choose, or a range
-port in manual mode) and raises ``RuntimeError`` when no port can be
-allocated. It 
-returns a tuple ``(port, server_thread, stop_event)``.
+port in manual mode). A full manual range means wait, not failure. If the
+borrow is cancelled by ordinary session loss, setup raises ``RuntimeError``.
+It returns ``(port, server_thread, stop_event)``. Use the returned ``port`` to
+connect: it is the replacement after a manual bind retry, or the actual
+OS-assigned port when the listener binds to ``0``.
 
 .. code-block:: python
 
@@ -793,9 +799,22 @@ returns a tuple ``(port, server_thread, stop_event)``.
 
 `create_temporary_client` connects to the specified server. 
 If ``bind_port`` is given, it binds to ``(self.client_host, bind_port)``. 
-If ``bind_port`` is ``None``, the socket is left unbound before
-connecting and the OS picks the local port. It returns a tuple 
+If ``bind_port`` is ``None``, it calls ``palloc()`` and binds on ``self.client_host``
+before connecting: ``0`` lets the OS choose, and a manual loan stays in its
+session's range. If allocation is cancelled, it closes the pending socket and
+raises ``RuntimeError`` without connecting. On success it returns a tuple
 ``(client_sock, recv_thread, stop_event)``.
+
+Both helpers roll back their manual loan if setup fails. An established extension
+socket can outlive its control session. Setting ``stop_event`` requests shutdown;
+joining the worker waits for its call to ``close()``, not for streams held by the
+extension. For a temporary outbound socket with a manual loan, that loan is
+returned only after both the socket and all its ``makefile()`` streams close,
+even if the worker has already seen EOF. Do not call ``pfree()`` for this loan.
+Such sockets do not support ``dup()``, ``detach()`` or Windows ``share()``. An explicit
+``port`` or ``bind_port`` is bound directly, not borrowed or returned on the
+caller's behalf. Likewise, an override of ``palloc()`` that supplies a number
+without taking a loan from the client registry must manage its own return.
 
 These methods allow the client to act as a temporary server 
 or to spawn a separate client connection for auxiliary tasks 
@@ -957,12 +976,22 @@ a command over the main connection, then a temporary
 port is negotiated, and the actual file data is transferred 
 over a separate TCP connection.*
 
-For built-in file transfers, a configured nonzero sender source port is
-best-effort: a local bind/connect conflict retries from an OS-assigned port.
+For built-in file transfers using a fixed port supplied directly rather than a
+port borrowed by the client worker, the sender's source port is best-effort:
+a local ``bind``/``connect`` conflict on a nonzero port retries from an OS-assigned port.
 If a receiver's configured nonzero listener port conflicts during ``bind``,
 the listener uses port ``0`` and advertises the actual bound port. Port ``0``
-already delegates selection to the OS. These transfer fallbacks do not change
-the generic temporary client/server APIs.
+already delegates selection to the OS. For a manual loan taken by the worker,
+a bind conflict instead returns the contested port and retries within the original
+session's range. There is no fallback to port ``0`` for that loan or for an
+explicit nonzero port passed to a generic temporary connection helper.
+
+Passing the integer from a separate ``palloc()`` call to ``file_transfer_mode()``
+or ``file_transfer_mode_recv()`` selects the fixed-port behavior above. If that
+number is taken before the bind, the low-level transfer can fall back to an
+OS-assigned port; the caller still owes the original loan. ``palloc()`` itself
+does not make this switch. For an extension that does its own socket I/O, use
+:ref:`client-create-bound-socket` instead.
 
 Port allocation API
 -------------------
@@ -974,43 +1003,97 @@ or manually within a configured range.
 
 To configure the port allocation mode, the client reads the
 ``/client_alloc_port_range`` line the server sends it right after
-the connection is accepted. 
-When the server sends that command with a number, the client 
-sets ``self.is_hand_alloc_port = True`` and configures the 
-range. If the server sends ``NO_LIMIT``, the client uses 
-automatic allocation (return 0 from allocation calls).
+the connection is accepted. Each new connection starts with its policy pending.
+The first valid announcement selects the mode: a positive count sets
+``self.is_hand_alloc_port = True`` and starts range registration; ``NO_LIMIT``
+selects automatic mode (return ``0``).
+An invalid notice leaves the policy unchanged. Repeats do not register twice;
+a conflicting notice is logged and ignored. Notices from a retired socket do not apply.
 
-In manual allocation mode, the port range is determined 
-by the server's broadcast value. The client maintains its 
-own range based on ``self.port`` (the server port) and 
-the received range. The minimum allocatable port is 
-``self.port - self.port_add_step * each_client_port_range``, 
-and the maximum is 
-``self.port + 1 + self.port_add_step * each_client_port_range``.
+In manual mode the server announces the number of steps in each direction,
+not a set of port numbers. The client prefers ``self.port`` (the server port)
+as its local ``base``. If necessary it moves the local range, not the remote
+address used for transfers or reconnects. Its lower and upper bounds are
+``base - self.port_add_step * each_client_port_range`` and
+``base + 1 + self.port_add_step * each_client_port_range``.
+
+.. _client-create-bound-socket:
+
+Creating a bound socket for an extension
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Prefer ``client.create_bound_socket()`` over a separate ``palloc()`` and bind.
+The TCP socket is already bound on ``client_host``, but not listening or connected.
+If a manual port is taken before the actual bind, setup returns that loan and
+tries another port in the same session's range. It does not switch to port zero
+or to a new control connection. In ``NO_LIMIT`` mode the OS chooses the port.
+
+.. code-block:: python
+
+    with client.create_bound_socket() as listener:
+        listener.listen()
+        port = listener.getsockname()[1]  # actual port to advertise to the peer
+        # Accept connections on this listener.
+
+    sock = client.create_bound_socket()
+    try:
+        sock.connect(peer_address)
+        sock.sendall(data)
+    finally:
+        sock.close()
+
+Both forms close the socket and return its manual loan exactly once. Do not
+call ``pfree()`` for it, duplicate or transfer its descriptor, or pass its port
+to a low-level transfer method that creates a second socket. Close any streams
+opened with ``sock.makefile()`` as well: they can keep the socket open. An
+already bound socket remains usable after the control connection closes.
+Creation can wait for the original session's policy or range; do not call it
+on the control reader. If that session ends during setup, creation raises
+``RuntimeError`` rather than returning an unbound socket.
+
+Borrowing and returning port numbers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The main methods for port allocation are:
 
 .. code-block:: python
 
-    def palloc(self: Self) -> int:
+    def palloc(self: Self) -> int | None:
         ...
 
-`palloc` returns an available port (either 0 for automatic 
-mode, or a concrete port number from the manual range). 
-It internally calls `file_palloc` (additive allocation) 
-and `spy_palloc` (subtractive allocation) in a loop.
+On a new client, calling ``palloc()`` before connecting raises ``RuntimeError``.
+On a live connection it waits for policy, a complete manual range, or a free
+port. Only ``NO_LIMIT`` returns ``0``. In manual mode it tries the additive
+direction first, then the subtractive one. Only unprivileged ports that pass
+a trial bind on ``client_host`` are lent; the trial does not reserve the socket.
+Do not block the control reader in a synchronous listener waiting for allocation.
+
+If the original session ends normally while waiting, ``palloc()`` returns
+``None``. If range registration fails while the session is live (for example,
+a registry read fails), its borrowers get that exception, not ``None``. If a
+registered range becomes entirely privileged, borrowers get ``PermissionError``.
+Both errors retire the affected connection; neither changes the policy of a new one.
+If removing the old range from the registry also fails, the client logs the
+cleanup error and keeps the registration for a later close or reconnect to retry.
+The original port error is preserved, and disconnect still saves transfer
+progress if the progress file is writable.
+
+Submitted transfers keep their original session when borrowing. A new thread
+started by a listener for independent work uses the current connection when
+it calls ``palloc()``; it does not inherit the old transfer's session.
 
 .. code-block:: python
 
     def pfree(
         self: Self,
-        port: int) -> None|int:
+        port: int) -> None:
         ...
 
-`pfree` releases a previously allocated port. In manual 
-mode, it removes the port from the internal list and 
-adjusts the latest port pointers. In automatic mode, 
-it does nothing.
+``pfree(port)`` releases a previously borrowed port, not the socket. For an
+active manual range it removes the number and adjusts the corresponding cursor.
+Return a concrete loan once on the same client, even after reconnect: the last
+return from a retired range releases its registration, not the new range.
+``pfree(0)`` does nothing.
 
 As with the server, the automatic mode (returning 0) is 
 recommended for most use cases because it avoids port 

@@ -223,12 +223,12 @@ Its logic is as follows:
 2. Register the actual server control socket and expected FID, then send the
    command with its trailing ID (for example, ``/file mydoc.txt 42``) using
    ``send_message()``.
-3. Obtain a local port for the outgoing file transfer
-   socket by calling
-   ``palloc()``.
-4. Wait (up to 20 seconds) for
+3. Wait (up to 20 seconds) for
    ``/server_file_transfer_port <port> <fid> <stamp>``. Only the matching
    control socket and FID can deliver the port and stamp; there is no port cache.
+4. Obtain a local port for the outgoing file transfer socket by calling
+   ``palloc()`` on the session that submitted the transfer. If it returns
+   ``None``, cancel without connecting or returning a port; ``0`` is a valid OS bind.
 5. Call the low-level send function
    ``file_transfer_mode(filename, server_host,
    server_port, client_port)``.
@@ -338,11 +338,10 @@ On the client side, when it receives a command like
 client_socket, command)``.
 This starts a receiver thread analogous to the server's
 receiver for
-client-initiated transfers: it allocates a port, replies
-with
-``/server_file_transfer_port <port> <fid> <stamp>``, and calls
-``file_transfer_mode_recv`` to receive
-and save the file.
+client-initiated transfers: it borrows a port on the session that received
+the command. If that borrow is cancelled, it opens no listener. Otherwise,
+``file_transfer_mode_recv`` binds and listens, replies with the actual port in
+``/server_file_transfer_port <port> <fid> <stamp>``, and receives and saves the file.
 
 .. _folder-transfer-mechanism:
 
@@ -661,12 +660,11 @@ Two modes are available:
   are drawn from a
   configurable range ``[self.min_port, self.max_port]``
   with a step size
-  ``port_add_step``. The server sends the allowed
-  range to each client that connects
-  via
-  ``/client_alloc_port_range``, and clients then use the
-  same manual allocation
-  logic. See
+  ``port_add_step``. The server sends the range **count** to each connecting
+  client via ``/client_alloc_port_range``. Until the first valid announcement,
+  the client waits for policy. For a manual loan, if another socket takes the candidate
+  after its trial bind, the client returns that loan and retries the actual bind
+  in the same session's range, not on an OS-assigned port. See
   :doc:`../Port_Allocation/Port_Allocation` for the range record and the
   retry behaviour.
 

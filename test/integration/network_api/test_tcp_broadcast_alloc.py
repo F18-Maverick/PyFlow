@@ -1,17 +1,22 @@
-"""Tests for TCP_Server_Base broadcast / targeted messaging and the
-client-side manual port-allocation machinery."""
+"""Integration tests for TCP broadcast and public port allocation."""
 
+import ast
+import errno
+import json
 import os
+import socket
 import threading
 import time
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from helpers import background_call, free_port
 
-
-from helpers import free_port
-
-from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
+from PyFlow.network_api import connect_tcp
+from PyFlow.network_api.connect_tcp import TCP_Server_Base
 
 
 def _server():
@@ -164,74 +169,227 @@ def test_send_msg_to_specific_client_bad_address(server, monkeypatch, capsys):
 # ---- manual port allocation -------------------------------------------------
 
 
-@pytest.fixture
-def alloc_client():
-    c = TCP_Client_Base(
-        host="127.0.0.1",
-        port=free_port(),
-        client_host="127.0.0.1",
-        is_extend_command=True,
-        is_input_command_in_console=False,
-    )
-    yield c
+def test_palloc_requires_connected_control(port_session):
+    client, _ = port_session
+    with pytest.raises(RuntimeError):
+        client.palloc()
+
+
+def _process_announcements(client, peer, *values):
+    """Send a marker after policy lines to confirm the reader processed them."""
+    processed = threading.Event()
+    marker = f"policy-barrier-{time.monotonic_ns()}"
+
+    def on_message(_peer, message):
+        if message == marker:
+            processed.set()
+
+    client.add_message_listener(on_message)
     try:
-        c.close()
-    except Exception:
-        pass
+        lines = [*(f"/client_alloc_port_range {value}" for value in values), marker]
+        peer.sendall(("\n".join(lines) + "\n").encode())
+        assert processed.wait(5), "control reader did not process the policy batch"
+    finally:
+        client.remove_message_listener(on_message)
 
 
-def test_palloc_returns_zero_without_manual_alloc(alloc_client):
-    assert alloc_client.palloc() == 0
+@pytest.mark.parametrize("first,later", [("4", "NO_LIMIT"), ("NO_LIMIT", "4")])
+def test_first_valid_policy_is_immutable(port_session, capsys, first, later):
+    client, connect_peer = port_session
+    client.is_print_log = True
+    peer = connect_peer()
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    pending = background_call(client.palloc)
+    _process_announcements(client, peer, "invalid", "0", "-1", "2 extra")
+    with pytest.raises(FutureTimeout):
+        pending.result(timeout=0.1)
+    assert not record.exists()
+    _process_announcements(client, peer, first)
+    port = pending.result(timeout=5)
+    if first == "NO_LIMIT":
+        assert port == 0 and not record.exists()
+        original = None
+    else:
+        original = record.read_bytes()
+        row, = ast.literal_eval(original.decode())
+        assert row["min_port"] <= port <= row["max_port"] and port > 0
+        client.pfree(port)
+    _process_announcements(client, peer, first, later)
+    assert "conflict" in capsys.readouterr().out.lower()
+    assert (record.read_bytes() if record.exists() else None) == original
+    next_port = background_call(client.palloc).result(timeout=5)
+    if original is None:
+        assert next_port == 0
+    else:
+        assert row["min_port"] <= next_port <= row["max_port"]
+        client.pfree(next_port)
 
 
-def test_file_palloc_spy_palloc_manual_range(alloc_client):
-    alloc_client.is_hand_alloc_port = True
-    alloc_client.port = 10000
-    alloc_client.port_add_step = 1
-    alloc_client.port_range_num = 10
-    alloc_client.hand_alloc_port(1, 10)
-    # hand_alloc_port seeds add_latest_port = port + 1, minus_latest = port
-    first = alloc_client.file_palloc()
-    assert first == alloc_client.port + 2
-    second = alloc_client.file_palloc()
-    assert second == first + 1
-    spy_first = alloc_client.spy_palloc()
-    assert spy_first == alloc_client.port - 1
-    alloc_client.file_pfree(second)
-    assert second not in alloc_client.all_allocated_ports_list
+def test_retired_control_announcement_is_ignored(port_session):
+    client, connect_peer = port_session
+    old = connect_peer()
+    old_control = client.client_socket
+    old.shutdown(socket.SHUT_RDWR)
+    client.receive_thread.join(5)
+    assert not client.receive_thread.is_alive()
+    new = connect_peer()
+    pending = background_call(client.palloc)
+    client.handle_server_command("/client_alloc_port_range 2", old_control)
+    _process_announcements(client, new)
+    with pytest.raises(FutureTimeout):
+        pending.result(timeout=0.1)
+    _process_announcements(client, new, "NO_LIMIT")
+    assert pending.result(timeout=5) == 0
 
 
-def test_file_palloc_exhaustion(alloc_client):
-    alloc_client.is_hand_alloc_port = True
-    alloc_client.port = 10000
-    alloc_client.port_add_step = 1
-    alloc_client.port_range_num = 1
-    alloc_client.hand_alloc_port(1, 1)
-    allocated = [alloc_client.file_palloc() for _ in range(10)]
-    # two ports fit in the range, then the scan finds nothing new
-    assert allocated[:2] == [10002, 10001]
-    assert all(p is None for p in allocated[2:])
+def _free_window_below(client, width):
+    """Find a bindable TCP window below this listener without fixed test ports."""
+    for low in range(client.port - width - 2, 1024, -width):
+        with ExitStack() as probes:
+            try:
+                for port in range(low, low + width):
+                    probe = socket.socket()
+                    probes.callback(probe.close)
+                    probe.bind((client.client_host, port))
+            except OSError:
+                continue
+            return low
+    pytest.fail("no bindable loopback range for this allocation test")
 
 
-def test_hand_free_port_removes_entry(tmp_path, monkeypatch, alloc_client):
-    alloc_client.is_hand_alloc_port = True
-    alloc_client.port = 10000
-    alloc_client.port_add_step = 1
-    alloc_client.port_range_num = 10
-    alloc_client.hand_alloc_port(1, 10)
-    info_path = os.path.join(alloc_client.port_temp_info_path)
-    assert os.path.exists(info_path)
-    alloc_client.client_num = 0
-    alloc_client.hand_free_port()
-    assert not os.path.exists(info_path)
+def test_gap_below_preferred_uses_inclusive_stepped_endpoints(port_session):
+    client, connect_peer = port_session
+    client.port_add_step = 2
+    peer = connect_peer()
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    low = _free_window_below(client, 10)  # count=2, step=2: ten-number interval
+    other = {"client_id": 7, "min_port": low + 10, "max_port": 65535, "pid": os.getpid()}
+    record.write_text(str([other]))
+    _process_announcements(client, peer, "2")
+    held = []
+    try:
+        for _ in range(6):
+            held.append(background_call(client.palloc).result(timeout=5))
+        assert held == [low + 7, low + 9, low + 5, low + 2, low, low + 4]
+        existing, own = ast.literal_eval(record.read_text())
+        assert existing == other and (own["min_port"], own["max_port"]) == (low, low + 9)
+        pending = background_call(client.palloc)
+        with pytest.raises(FutureTimeout):
+            pending.result(timeout=0.1)
+        returned = held.pop(0)
+        client.pfree(returned)
+        held.append(pending.result(timeout=5))
+        assert held[-1] == returned
+    finally:
+        for port in held:
+            client.pfree(port)
+    client.close()
+    assert ast.literal_eval(record.read_text()) == [other]
+    assert not Path(client.client_port_lock_file).exists()
 
 
-def test_is_client_port_temp_info_file_locked(alloc_client):
-    assert alloc_client.is_client_port_temp_info_file_locked() is False
-    alloc_client.client_port_temp_info_file_lock()
-    assert alloc_client.is_client_port_temp_info_file_locked() is True
-    alloc_client.client_port_temp_info_file_unlock()
-    assert alloc_client.is_client_port_temp_info_file_locked() is False
+def test_privileged_only_candidate_range_stays_pending_until_a_gap_opens(
+    port_session, monkeypatch
+):
+    client, connect_peer = port_session
+    peer = connect_peer()
+    record = Path(client.project_temp_info_dir) / "clients_port_info.log"
+    endpoint = _free_window_below(client, 1)
+    blocker = {"client_id": 7, "min_port": endpoint + 1, "max_port": 65535, "pid": os.getpid()}
+    record.write_text(str([blocker]))
+    floor = endpoint + 1  # the free gap below this record is entirely privileged
+    scanned = threading.Event()
+
+    def privilege_floor(_host):
+        scanned.set()
+        return floor
+
+    monkeypatch.setattr(connect_tcp, "_first_unprivileged_port", privilege_floor)
+    pending = background_call(client.palloc)
+    _process_announcements(client, peer, "2")
+    assert scanned.wait(5)
+    with pytest.raises(FutureTimeout):
+        pending.result(timeout=0.2)
+    assert ast.literal_eval(record.read_text()) == [blocker]
+
+    floor = endpoint  # now exactly one stepped port in the mixed range is eligible
+    port = pending.result(timeout=5)
+    try:
+        existing, row = ast.literal_eval(record.read_text())
+        assert existing == blocker and row["min_port"] < port == row["max_port"] == endpoint
+        floor = endpoint + 1
+        with pytest.raises(PermissionError):
+            background_call(client.palloc).result(timeout=5)
+        client.receive_thread.join(5)
+        assert not client.receive_thread.is_alive()
+        assert ast.literal_eval(record.read_text()) == [blocker, row]
+    finally:
+        client.pfree(port)
+        peer.close()
+    assert ast.literal_eval(record.read_text()) == [blocker]
+    connect_peer("NO_LIMIT")
+    assert background_call(client.palloc).result(timeout=5) == 0
+
+
+def _refuse_registry_unlink(monkeypatch, record):
+    remove = os.remove
+
+    def remove_other(path):
+        if Path(path) == record:
+            raise OSError(errno.EIO, "injected registry unlink failure", path)
+        return remove(path)
+
+    monkeypatch.setattr(os, "remove", remove_other)
+
+
+@pytest.mark.parametrize("fail_unregister", [False, True], ids=["clean-registry", "unlink-error"])
+def test_port_failure_saves_progress_before_busy_reader_returns(
+    port_session, monkeypatch, tmp_path, fail_unregister
+):
+    client, connect = port_session
+    peer = connect(4)
+    port = background_call(client.palloc).result(timeout=5)
+    assert port is not None and port > 0
+    client.pfree(port)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_reader(*_):
+        entered.set()
+        assert release.wait(10)
+
+    client.register_command("/hold_reader", hold_reader, "server")
+    peer.sendall(b"/hold_reader\n")
+    try:
+        assert entered.wait(5)
+        partial = tmp_path / "partial.bin"
+        partial.write_bytes(b"ab")
+        control, address = client.client_socket, peer.getsockname()
+        client.file_recv_progress[41] = [2, 5, None, str(partial), address]
+        record = Path(client.port_temp_info_path)
+        registered = record.read_bytes()
+        with monkeypatch.context() as failure:
+            if fail_unregister:
+                _refuse_registry_unlink(failure, record)
+            failure.setattr(connect_tcp, "_first_unprivileged_port", lambda _host: 65536)
+            with pytest.raises(PermissionError) as denied:
+                background_call(client.palloc).result(timeout=5)
+        assert denied.value.errno == errno.EACCES
+        assert control.fileno() == -1 and not client.running
+        # The reader cannot have flushed this row, and neither close nor reconnect has run.
+        saved = json.loads(Path(client.file_trans_progress_file).read_text(encoding="utf-8"))
+        assert saved["download"]["41"] == [2, 5, None, str(partial), list(address)]
+        if fail_unregister:
+            assert record.read_bytes() == registered  # cleanup is pending, not successful
+        else:
+            assert not record.exists()
+    finally:
+        release.set()
+    if fail_unregister:
+        client.receive_thread.join(5)
+        assert not client.receive_thread.is_alive()
+        connect("NO_LIMIT")
+        assert background_call(client.palloc).result(timeout=5) == 0
+        assert not record.exists()  # the next connection retried the old registration
 
 
 # ---- interactive console ----------------------------------------------------
