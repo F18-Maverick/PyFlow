@@ -9678,7 +9678,7 @@ class TCP_Client_Base:  # TCP client class
                     self._connection_changed.notify_all()
             self._log("could not register client port range")
             self._log_exc()
-            self._release_client_socket(control_socket)
+            self._release_client_socket(control_socket, defer_unregister=True)
 
     def _free_port(self, record, *, defer_unregister=False):
         """Unregister the original row; return False only for a deferred cleanup error."""
@@ -9921,7 +9921,7 @@ class TCP_Client_Base:  # TCP client class
                         if loan is not None:
                             loan.reservation, loan.port = reservation, port
                         return port
-        self._release_client_socket(control_socket)
+        self._release_client_socket(control_socket, defer_unregister=True)
         raise PermissionError(errno.EACCES, "manual port range contains only privileged ports")
 
     def pfree(self, port):
@@ -10375,7 +10375,7 @@ class TCP_Client_Base:  # TCP client class
                 self.running = False
                 self._connection_changed.notify_all()
         if disconnected:
-            self._release_port_range(control_socket)
+            self._release_port_range(control_socket, defer_unregister=True)
             self._persist_transfer_progress()
         _retire_transfer_session(self, control_socket)
 
@@ -12834,7 +12834,7 @@ class TCP_Client_Base:  # TCP client class
             # in-flight chunk may reach a listener after this point
             receive_thread.join()
 
-    def _release_client_socket(self, sock=None):
+    def _release_client_socket(self, sock=None, *, defer_unregister=False):
         """Retire the captured control session and release its local port.
 
         An auto-reconnect binds the configured ``client_port`` again, so the
@@ -12873,7 +12873,7 @@ class TCP_Client_Base:  # TCP client class
             self._channels.pop(sock, None)
             self._encrypted_sockets.discard(sock)
             self._control_sockets.discard(sock)
-        self._release_port_range(sock)
+        self._release_port_range(sock, defer_unregister=defer_unregister)
         persist_progress = False
         with self._connection_changed:
             if self.client_socket is sock:
