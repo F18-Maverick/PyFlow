@@ -8410,19 +8410,31 @@ class _ClientPortLoan:
 
 
 class _LoanedClientSocket(socket.socket):
-    """Keep one manual loan until the owning socket is closed."""
+    """Keep one manual loan until the socket and its makefile streams close."""
 
     def __init__(self, loan):
         self._close_lock = threading.Lock()
         super().__init__(socket.AF_INET, socket.SOCK_STREAM)
         self._loan = loan
 
+    def _release_loan_if_closed(self):
+        if not self._closed or self._io_refs > 0:
+            return None
+        loan, self._loan = self._loan, None
+        return loan
+
     def close(self):
         with self._close_lock:
             super().close()
-            if self.fileno() != -1:  # A makefile() stream still owns the descriptor.
-                return
-            loan, self._loan = self._loan, None
+            loan = self._release_loan_if_closed()
+        if loan is not None:
+            loan.release()
+
+    def _decref_socketios(self):
+        # The base hook can dispatch to self.close() after the final stream closes.
+        super()._decref_socketios()
+        with self._close_lock:
+            loan = self._release_loan_if_closed()
         if loan is not None:
             loan.release()
 
@@ -10080,10 +10092,11 @@ class TCP_Client_Base:  # TCP client class
 
         Returns:
             tuple: ``(client_socket, thread, stop_event)``; setting ``stop_event``
-                ends the receiver thread.
+                ends the receiver thread. A manual loan is returned after the socket
+                and its last ``makefile()`` stream close.
         """
         loan = _ClientPortLoan(self, self._transfer_control_socket())
-        client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client_sock = None
 
         def receiver():
             try:
@@ -10101,13 +10114,16 @@ class TCP_Client_Base:  # TCP client class
                         break
             finally:
                 client_sock.close()
-                if loan.take_port() is not None:
-                    self.pfree(bind_port)
 
         try:
             if bind_port is None:
                 bind_port = loan.acquire()
-            bind_port = loan.bind_temporary(client_sock, bind_port)
+            if bind_port is not None:
+                client_sock = (
+                    _LoanedClientSocket(loan) if loan.port is not None
+                    else socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                )
+                bind_port = loan.bind_temporary(client_sock, bind_port)
             if bind_port is None:
                 raise RuntimeError("No available port for temporary client")
             client_sock.connect((server_host, server_port))
@@ -10115,8 +10131,10 @@ class TCP_Client_Base:  # TCP client class
             recv_thread = threading.Thread(target=receiver, daemon=True)
             recv_thread.start()
         except BaseException:
-            client_sock.close()
-            loan.release()
+            if client_sock is None:
+                loan.release()  # socket construction failed before taking ownership
+            else:
+                client_sock.close()
             raise
         return client_sock, recv_thread, stop_event
 
