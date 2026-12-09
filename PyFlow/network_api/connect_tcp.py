@@ -9676,13 +9676,9 @@ class TCP_Client_Base:  # TCP client class
                 if self._port_session_live(control_socket):
                     self._port_registration_errors[control_socket] = copy.copy(exc)
                     self._connection_changed.notify_all()
-            # The reader still retires this socket through its normal disconnect path.
             self._log("could not register client port range")
             self._log_exc()
-            try:
-                control_socket.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass  # already retired
+            self._release_client_socket(control_socket)
 
     def _free_port(self, record_id):
         """Unregister an empty range under the existing file-lock protocol."""
@@ -9913,10 +9909,7 @@ class TCP_Client_Base:  # TCP client class
                         if loan is not None:
                             loan.reservation, loan.port = reservation, port
                         return port
-        try:
-            control_socket.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass  # already retired
+        self._release_client_socket(control_socket)
         raise PermissionError(errno.EACCES, "manual port range contains only privileged ports")
 
     def pfree(self, port):
@@ -12866,10 +12859,17 @@ class TCP_Client_Base:  # TCP client class
             self._encrypted_sockets.discard(sock)
             self._control_sockets.discard(sock)
         self._release_port_range(sock)
+        persist_progress = False
         with self._connection_changed:
             if self.client_socket is sock:
+                # If the reader already handled EOF, it owns the disconnect snapshot.
+                persist_progress = self.running and (
+                    sock in self._port_registration_errors or sock in self._privileged_port_sessions
+                )
                 self.running = False
                 self._connection_changed.notify_all()
+        if persist_progress:
+            self._persist_transfer_progress()
         return retired
 
     def start_TCP_client(self):  # start client
