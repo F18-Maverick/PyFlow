@@ -1,6 +1,7 @@
 """Integration tests for TCP broadcast and public port allocation."""
 
 import ast
+import errno
 import json
 import os
 import socket
@@ -330,7 +331,21 @@ def test_privileged_only_candidate_range_stays_pending_until_a_gap_opens(
     assert background_call(client.palloc).result(timeout=5) == 0
 
 
-def test_port_failure_saves_progress_before_busy_reader_returns(port_session, monkeypatch, tmp_path):
+def _refuse_registry_unlink(monkeypatch, record):
+    remove = os.remove
+
+    def remove_other(path):
+        if Path(path) == record:
+            raise OSError(errno.EIO, "injected registry unlink failure", path)
+        return remove(path)
+
+    monkeypatch.setattr(os, "remove", remove_other)
+
+
+@pytest.mark.parametrize("fail_unregister", [False, True], ids=["clean-registry", "unlink-error"])
+def test_port_failure_saves_progress_before_busy_reader_returns(
+    port_session, monkeypatch, tmp_path, fail_unregister
+):
     client, connect = port_session
     peer = connect(4)
     port = background_call(client.palloc).result(timeout=5)
@@ -350,15 +365,31 @@ def test_port_failure_saves_progress_before_busy_reader_returns(port_session, mo
         partial.write_bytes(b"ab")
         control, address = client.client_socket, peer.getsockname()
         client.file_recv_progress[41] = [2, 5, None, str(partial), address]
-        monkeypatch.setattr(connect_tcp, "_first_unprivileged_port", lambda _host: 65536)
-        with pytest.raises(PermissionError):
-            background_call(client.palloc).result(timeout=5)
-        assert control.fileno() == -1
+        record = Path(client.port_temp_info_path)
+        registered = record.read_bytes()
+        with monkeypatch.context() as failure:
+            if fail_unregister:
+                _refuse_registry_unlink(failure, record)
+            failure.setattr(connect_tcp, "_first_unprivileged_port", lambda _host: 65536)
+            with pytest.raises(PermissionError) as denied:
+                background_call(client.palloc).result(timeout=5)
+        assert denied.value.errno == errno.EACCES
+        assert control.fileno() == -1 and not client.running
         # The reader cannot have flushed this row, and neither close nor reconnect has run.
         saved = json.loads(Path(client.file_trans_progress_file).read_text(encoding="utf-8"))
         assert saved["download"]["41"] == [2, 5, None, str(partial), list(address)]
+        if fail_unregister:
+            assert record.read_bytes() == registered  # cleanup is pending, not successful
+        else:
+            assert not record.exists()
     finally:
         release.set()
+    if fail_unregister:
+        client.receive_thread.join(5)
+        assert not client.receive_thread.is_alive()
+        connect("NO_LIMIT")
+        assert background_call(client.palloc).result(timeout=5) == 0
+        assert not record.exists()  # the next connection retried the old registration
 
 
 # ---- interactive console ----------------------------------------------------
