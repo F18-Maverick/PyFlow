@@ -3840,8 +3840,7 @@ class TCP_Server_Base:  # TCP server class
         self.port_range_num = port_range_num
         self.add_latest_port = self.port + 1
         self.minus_latest_port = self.port
-        self.alloc_add_port_lock = threading.Lock()
-        self.alloc_minus_port_lock = threading.Lock()
+        self._port_loan_condition = threading.Condition()
         self.each_client_port_range = int(self.port_range_num / self.max_clients)
         if os.path.exists(self.port_temp_info_path) == False:
             self.server_num = 0
@@ -3931,16 +3930,18 @@ class TCP_Server_Base:  # TCP server class
             int: Allocated port, or 0 when allocation is disabled
                 (``is_hand_alloc_port`` False).
         """
-        alloc_port = 0
-        while True:
-            alloc_port = self._file_palloc()
-            if alloc_port is not None:
-                return alloc_port
-            alloc_port = self._spy_palloc()
-            if alloc_port is not None:
-                return alloc_port
-            # both directions are exhausted: wait for a port to come back
-            time.sleep(0.1)
+        if not self.is_hand_alloc_port:
+            return 0
+        with self._port_loan_condition:
+            while True:
+                alloc_port = self._file_palloc()
+                if alloc_port is not None:
+                    return alloc_port
+                alloc_port = self._spy_palloc()
+                if alloc_port is not None:
+                    return alloc_port
+                # both directions are exhausted: wait for a port to come back
+                self._port_loan_condition.wait(timeout=0.1)
 
     def pfree(self, port):
         """Release a port obtained from `palloc`.
@@ -3948,83 +3949,105 @@ class TCP_Server_Base:  # TCP server class
         Args:
             port (int): Port to release.
         """
-        self._file_pfree(port)
-        self._spy_pfree(port)
+        if not self.is_hand_alloc_port:
+            return
+        with self._port_loan_condition:
+            if not port or port == self.port:
+                return
+            if port not in self.all_allocated_ports_list:
+                return
+            if port > self.port:
+                self._file_pfree(port)
+            else:
+                self._spy_pfree(port)
+            self._port_loan_condition.notify_all()
 
     def _file_palloc(self):
         """Allocate the next port above the base, or the first free one in range.
+
+        The caller holds ``_port_loan_condition``.
 
         Returns:
             int: Allocated port; None when the upward range is exhausted; 0 when
                 allocation is disabled (``is_hand_alloc_port`` False).
         """
         if self.is_hand_alloc_port:
-            with self.alloc_add_port_lock:
-                if self.add_latest_port + self.port_add_step > self.max_port:
-                    for step in range(self.port + 1, self.max_port, self.port_add_step):
-                        if step in self.all_allocated_ports_list:
-                            pass
-                        else:
-                            allocated_port = step
-                            self.all_allocated_ports_list.append(allocated_port)
-                            return allocated_port
-                    return None
+            if self.add_latest_port + self.port_add_step <= self.max_port:
                 self.add_latest_port += self.port_add_step
-                self.all_allocated_ports_list.append(self.add_latest_port)
-                return self.add_latest_port
+                if self.add_latest_port not in self.all_allocated_ports_list:
+                    self.all_allocated_ports_list.append(self.add_latest_port)
+                    return self.add_latest_port
+            for step in range(self.port + 1, self.max_port + 1, self.port_add_step):
+                if step not in self.all_allocated_ports_list:
+                    self.all_allocated_ports_list.append(step)
+                    return step
+            return None
         else:
             return 0
 
     def _file_pfree(self, port):
         """Release a port obtained from `_file_palloc` and step the cursor back.
 
+        The caller holds ``_port_loan_condition``.
+
         Args:
             port (int): Port to release. Ignored when allocation is disabled.
         """
         if self.is_hand_alloc_port:
-            with self.alloc_add_port_lock:
-                if port in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.remove(port)
-                    self._debug("releasing file transfer port, current latest port:", port)
-                self.add_latest_port -= self.port_add_step
+            if port not in self.all_allocated_ports_list:
+                return
+            self.all_allocated_ports_list.remove(port)
+            self._debug("releasing file transfer port, current latest port:", port)
+            self.add_latest_port = max(
+                self.port + 1,
+                min(self.add_latest_port, port - self.port_add_step),
+            )
         else:
             pass
 
     def _spy_palloc(self):
         """Allocate the next port below the base, or the first free one in range.
 
+        The caller holds ``_port_loan_condition``.
+
         Returns:
             int: Allocated port; None when the downward range is exhausted; 0 when
                 allocation is disabled (``is_hand_alloc_port`` False).
         """
         if self.is_hand_alloc_port:
-            with self.alloc_minus_port_lock:
-                if self.minus_latest_port - self.port_add_step < self.min_port:
-                    for step in range(self.port, self.min_port, -self.port_add_step):
-                        if step in self.all_allocated_ports_list:
-                            pass
-                        else:
-                            allocated_port = step
-                            self.all_allocated_ports_list.append(allocated_port)
-                            return allocated_port
-                    return None
+            if self.minus_latest_port - self.port_add_step >= self.min_port:
                 self.minus_latest_port -= self.port_add_step
-                self.all_allocated_ports_list.append(self.minus_latest_port)
-                return self.minus_latest_port
+                if self.minus_latest_port not in self.all_allocated_ports_list:
+                    self.all_allocated_ports_list.append(self.minus_latest_port)
+                    return self.minus_latest_port
+            for step in range(
+                self.port - self.port_add_step,
+                self.min_port - 1,
+                -self.port_add_step,
+            ):
+                if step not in self.all_allocated_ports_list:
+                    self.all_allocated_ports_list.append(step)
+                    return step
+            return None
         else:
             return 0
 
     def _spy_pfree(self, port):
         """Release a port obtained from `_spy_palloc` and step the cursor back.
 
+        The caller holds ``_port_loan_condition``.
+
         Args:
             port (int): Port to release. Ignored when allocation is disabled.
         """
         if self.is_hand_alloc_port:
-            with self.alloc_minus_port_lock:
-                if port in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.remove(port)
-                self.minus_latest_port += self.port_add_step
+            if port not in self.all_allocated_ports_list:
+                return
+            self.all_allocated_ports_list.remove(port)
+            self.minus_latest_port = min(
+                self.port,
+                max(self.minus_latest_port, port + self.port_add_step),
+            )
         else:
             pass
 
