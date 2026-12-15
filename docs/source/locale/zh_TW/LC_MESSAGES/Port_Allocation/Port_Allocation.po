@@ -398,15 +398,24 @@ msgid ""
 "instance ID is the previous ID + 1."
 msgstr "如果日誌檔案存在，則讀取先前實例的清單。下一個實例 ID 是前一個 ID + 1。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:240
-#: d960399ac2d34c23b9c9c5a43f44e1e3
+#: ../../source/Port_Allocation/Port_Allocation.rst:269
+#: 973e92e3161c47c99b8ca59a5e95a6b6
 msgid ""
-"If the user‑supplied port falls into a band one full range around the "
-"last recorded instance — that is, between ``last.min_port - port_add_step"
-" * port_range_num - 1`` and ``last.max_port + port_add_step * "
-"port_range_num + 1`` — it is moved to the fixed value ``last.max_port + "
-"port_add_step * port_range_num + 1`` to prevent overlap."
+"On the server, every live registration is checked, not just the last row. If "
+"the user‑supplied port falls into a band one full range around a live "
+"registration — from ``entry.min_port - port_add_step * port_range_num - 1`` "
+"(inclusive) up to ``entry.max_port + port_add_step * port_range_num + 1`` "
+"(exclusive) — it is moved above that band to the fixed value "
+"``entry.max_port + port_add_step * port_range_num + 1``. This also avoids "
+"ranges that touch only at an endpoint. The final ``self.port`` is used for "
+"the new record, the reserved-port list and both allocation cursors; the "
+"originally supplied port is not retained."
 msgstr ""
+"伺服器會檢查所有有效登記，而不僅僅是最後一行。如果使用者提供的埠落入某個有效登記周圍一個完整範圍的區間——從 ``entry.min_port - "
+"port_add_step * port_range_num - 1``（含）到 ``entry.max_port + port_add_step * "
+"port_range_num + 1``（不含）——它會被移動到該區間之上的固定值 ``entry.max_port + port_add_step * "
+"port_range_num + 1``。這樣也會避開僅在端點相接的範圍。最終的 ``self.port`` "
+"用於新登記、保留埠清單和兩個分配游標；原始提供的埠不再保留。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:247
 #: 706c902c60294d9cae3c7930ab6d6f0d

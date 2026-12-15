@@ -266,13 +266,16 @@ registers after accepting a numeric range announcement. Both use the persistent 
 - If the log file exists, the list of previous instances
   is read. The server uses the previous ID + 1; the client uses one more
   than the largest remaining client ID, or zero if none remain.
-- On the server, if the user‑supplied port falls into a band one full
-  range around the last recorded instance — that is,
-  between ``last.min_port - port_add_step * port_range_num - 1``
-  and ``last.max_port + port_add_step * port_range_num + 1``
-  — it is moved to the fixed value
-  ``last.max_port + port_add_step * port_range_num + 1`` to
-  prevent overlap.
+- On the server, every live registration is checked, not just the last
+  row. If the user‑supplied port falls into a band one full range around
+  a live registration — from
+  ``entry.min_port - port_add_step * port_range_num - 1`` (inclusive) up
+  to ``entry.max_port + port_add_step * port_range_num + 1`` (exclusive)
+  — it is moved above that band to the fixed value
+  ``entry.max_port + port_add_step * port_range_num + 1``. This also
+  avoids ranges that touch only at an endpoint. The final ``self.port``
+  is used for the new record, the reserved-port list and both allocation
+  cursors; the originally supplied port is not retained.
 - The client checks all live client registrations for a complete gap, first
   at or above the preferred interval, then below it. It skips intervals whose
   stepped candidates are all privileged. If no interval fits, it waits without

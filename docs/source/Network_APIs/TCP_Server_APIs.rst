@@ -1141,10 +1141,11 @@ the server settings. The minimum allocatable port is
 and the maximum allocatable port is 
 ``self.port+1+self.port_add_step*self.port_range_num``.
 
-*Note: The ``self.port`` is the ``port`` argument of the
-server class. The ``self.port_add_step`` is the
-``port_add_step`` argument. And the
-``self.port_range_num`` is the ``port_range_num``
+*Note: The ``self.port`` starts as the ``port`` argument of the server
+class. For a manual server it may be moved above recorded ranges before
+registration; the recorded base and the range formulas above use the
+final ``self.port``. The ``self.port_add_step`` is the ``port_add_step``
+argument, and the ``self.port_range_num`` is the ``port_range_num``
 argument.*
 
 There are some relevant methods that can be used:

@@ -2944,7 +2944,8 @@ class TCP_Server_Base:  # TCP server class
 
     Attributes:
         host (str): Address the server socket binds to.
-        port (int): First port considered for binding and for allocation.
+        port (int): Preferred port for binding and for allocation; a manual
+            server may move to a final base that avoids recorded ranges.
         clients (dict): Accepted connections keyed by ``(ip, port)``; each value
             holds ``socket``, ``address``, ``id`` and ``connected_time``.
         running (bool): True while the accept loop runs.
@@ -3003,7 +3004,9 @@ class TCP_Server_Base:  # TCP server class
         Args:
             host (str): Address the server socket binds to. Defaults to
                 "127.0.0.1".
-            port (int): First port to bind; also the base of the allocation range.
+            port (int): Preferred port to bind and the initial base of the manual
+                allocation range. A manual server may move to a final base that
+                avoids recorded ranges.
             max_clients (int): Maximum concurrent clients in thread mode. In both
                 I/O modes, manual port allocation uses it to divide the range.
                 Defaults to 10.

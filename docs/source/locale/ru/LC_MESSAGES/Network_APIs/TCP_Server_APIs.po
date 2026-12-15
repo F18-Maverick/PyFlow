@@ -1923,16 +1923,20 @@ msgstr ""
 "максимальный выделяемый порт — "
 "«self.port+1+self.port_add_step*self.port_range_num»."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:966
-#: 5ad5c89c89a141f2bb5c56e49b94bf1a
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1144
+#: 041d9c3eb84e4d2b9a639d7a2832702e
 msgid ""
-"*Note: The ``self.port`` is the ``port`` argument of the server class. "
-"The ``self.port_add_step`` is the ``port_add_step`` argument. And the "
-"``self.port_range_num`` is the ``port_range_num`` argument.*"
+"*Note: The ``self.port`` starts as the ``port`` argument of the server "
+"class. For a manual server it may be moved above recorded ranges before "
+"registration; the recorded base and the range formulas above use the final "
+"``self.port``. The ``self.port_add_step`` is the ``port_add_step`` argument, "
+"and the ``self.port_range_num`` is the ``port_range_num`` argument.*"
 msgstr ""
-"*Примечание: «self.port» — это аргумент «port» класса сервера. "
-"Self.port_add_step — это аргумент port_add_step. А "
-"``self.port_range_num`` — это аргумент ``port_range_num``.*"
+"*Примечание: ``self.port`` изначально равен аргументу ``port`` класса "
+"сервера. У ручного сервера он может быть сдвинут выше записанных диапазонов "
+"перед регистрацией; записываемая база и формулы диапазона выше используют "
+"итоговый ``self.port``. ``self.port_add_step`` — это аргумент "
+"``port_add_step``, а ``self.port_range_num`` — аргумент ``port_range_num``.*"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:972
 #: 8ea7c9e4e1ad46efb978d3d466a53db6

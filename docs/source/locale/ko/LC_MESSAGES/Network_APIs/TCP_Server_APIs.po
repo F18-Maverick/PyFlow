@@ -1734,16 +1734,19 @@ msgstr ""
 "self.port_add_step*self.port_range_num``이며, 최대 할당 가능 포트는 "
 "``self.port+1+self.port_add_step*self.port_range_num``입니다."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:966
-#: 5ad5c89c89a141f2bb5c56e49b94bf1a
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1144
+#: 041d9c3eb84e4d2b9a639d7a2832702e
 msgid ""
-"*Note: The ``self.port`` is the ``port`` argument of the server class. "
-"The ``self.port_add_step`` is the ``port_add_step`` argument. And the "
-"``self.port_range_num`` is the ``port_range_num`` argument.*"
+"*Note: The ``self.port`` starts as the ``port`` argument of the server "
+"class. For a manual server it may be moved above recorded ranges before "
+"registration; the recorded base and the range formulas above use the final "
+"``self.port``. The ``self.port_add_step`` is the ``port_add_step`` argument, "
+"and the ``self.port_range_num`` is the ``port_range_num`` argument.*"
 msgstr ""
-"*참고: ``self.port``는 서버 클래스의 ``port`` 인수입니다. ``self.port_add_step``은 "
-"``port_add_step`` 인수입니다. 그리고 ``self.port_range_num``은 ``port_range_num`` "
-"인수입니다.*"
+"*참고: ``self.port``는 서버 클래스의 ``port`` 인수에서 시작합니다. 수동 서버에서는 등록 전에 기록된 범위 위로 "
+"이동될 수 있습니다. 기록되는 기준과 위의 범위 수식은 최종 ``self.port``를 사용합니다. "
+"``self.port_add_step``은 ``port_add_step`` 인수이고, ``self.port_range_num``은 "
+"``port_range_num`` 인수입니다.*"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:972
 #: 8ea7c9e4e1ad46efb978d3d466a53db6

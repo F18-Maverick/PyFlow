@@ -468,15 +468,29 @@ msgstr ""
 "Если файл журнала существует, считывается список предыдущих экземпляров. "
 "Следующий идентификатор экземпляра — это предыдущий идентификатор + 1."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:240
-#: d960399ac2d34c23b9c9c5a43f44e1e3
+#: ../../source/Port_Allocation/Port_Allocation.rst:269
+#: 973e92e3161c47c99b8ca59a5e95a6b6
 msgid ""
-"If the user‑supplied port falls into a band one full range around the "
-"last recorded instance — that is, between ``last.min_port - port_add_step"
-" * port_range_num - 1`` and ``last.max_port + port_add_step * "
-"port_range_num + 1`` — it is moved to the fixed value ``last.max_port + "
-"port_add_step * port_range_num + 1`` to prevent overlap."
+"On the server, every live registration is checked, not just the last row. If "
+"the user‑supplied port falls into a band one full range around a live "
+"registration — from ``entry.min_port - port_add_step * port_range_num - 1`` "
+"(inclusive) up to ``entry.max_port + port_add_step * port_range_num + 1`` "
+"(exclusive) — it is moved above that band to the fixed value "
+"``entry.max_port + port_add_step * port_range_num + 1``. This also avoids "
+"ranges that touch only at an endpoint. The final ``self.port`` is used for "
+"the new record, the reserved-port list and both allocation cursors; the "
+"originally supplied port is not retained."
 msgstr ""
+"На сервере проверяются все действующие регистрации, а не только последняя "
+"строка. Если указанный пользователем порт попадает в полосу шириной в один "
+"диапазон вокруг действующей регистрации — от ``entry.min_port - "
+"port_add_step * port_range_num - 1`` (включительно) до ``entry.max_port + "
+"port_add_step * port_range_num + 1`` (не включительно) — он сдвигается выше "
+"этой полосы к фиксированному значению ``entry.max_port + port_add_step * "
+"port_range_num + 1``. Это также исключает диапазоны, соприкасающиеся только "
+"границей. Итоговый ``self.port`` используется для новой записи, списка "
+"зарезервированных портов и обоих курсоров выделения; исходно указанный порт "
+"не сохраняется."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:247
 #: 706c902c60294d9cae3c7930ab6d6f0d

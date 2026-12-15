@@ -1757,16 +1757,19 @@ msgstr ""
 "self.port_add_step*self.port_range_num``、割り当て可能な最大ポートは "
 "``self.port+1+self.port_add_step*self.port_range_num`` です。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:966
-#: 5ad5c89c89a141f2bb5c56e49b94bf1a
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1144
+#: 041d9c3eb84e4d2b9a639d7a2832702e
 msgid ""
-"*Note: The ``self.port`` is the ``port`` argument of the server class. "
-"The ``self.port_add_step`` is the ``port_add_step`` argument. And the "
-"``self.port_range_num`` is the ``port_range_num`` argument.*"
+"*Note: The ``self.port`` starts as the ``port`` argument of the server "
+"class. For a manual server it may be moved above recorded ranges before "
+"registration; the recorded base and the range formulas above use the final "
+"``self.port``. The ``self.port_add_step`` is the ``port_add_step`` argument, "
+"and the ``self.port_range_num`` is the ``port_range_num`` argument.*"
 msgstr ""
-"*注意: ``self.port`` はサーバークラスの ``port`` 引数です。 ``self.port_add_step`` は "
-"``port_add_step`` 引数です。そして ``self.port_range_num`` は ``port_range_num`` "
-"引数です。"
+"*注意: ``self.port`` はサーバークラスの ``port`` "
+"引数から始まります。手動サーバーでは、登録前に記録済みの範囲の上へ移動されることがあります。記録される基準と上記の範囲式は最終的な "
+"``self.port`` を使用します。``self.port_add_step`` は ``port_add_step`` "
+"引数で、``self.port_range_num`` は ``port_range_num`` 引数です。*"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:972
 #: 8ea7c9e4e1ad46efb978d3d466a53db6
