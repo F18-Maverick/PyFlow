@@ -153,6 +153,17 @@ existing registrations. The range is not clipped and the server does not
 fall back to automatic mode. Automatic mode is not subject to these
 checks.
 
+Manual startup also skips a complete range whose data candidates are all
+privileged on the local address. The main port and whole range move together,
+preserving the step size and step count, until at least one data candidate is
+unprivileged. If no complete free compliant range exists, construction waits,
+releasing the registry lock between checks; it records no partial range and
+opens no listener while waiting. Read the final ``self.port`` after
+construction: the constructor argument is only the preferred base. An invalid
+configuration or an ordinary avoidance result outside ``1..65535`` still
+raises ``ValueError``; waiting for a compliant range is not a configuration
+error.
+
 The TCP Server Setup API will initialize all the necessary 
 parameters and resources for the TCP server.
 

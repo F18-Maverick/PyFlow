@@ -101,6 +101,17 @@ server does not fall back to automatic mode, and it does not write a new
 registration or leave its lock file behind. Existing valid registrations
 are not rewritten. Automatic mode is not subject to these checks.
 
+At manual startup, after recorded-range avoidance and the complete-range
+check, the server skips a range whose data candidates are all privileged on
+the local address. The main port and whole range move together, preserving
+the step size and step count, until at least one data candidate is
+unprivileged. If every such position is occupied by a live registration, the
+constructor waits, releasing the registry lock between checks; it records no
+partial range and opens no listener while waiting. The final base is
+``self.port``, not the constructor argument. An invalid configuration or an
+ordinary avoidance result outside ``1..65535`` still raises ``ValueError``;
+waiting for a compliant range is not a configuration error.
+
 Two independent allocation “directions” are maintained. On the server:
 
 - **Additive allocation** – the cursor starts at ``port+1``
@@ -294,6 +305,13 @@ registers after accepting a numeric range announcement. Both use the persistent 
   server stops or the client session no longer owns the range; an entry from
   a killed instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
+
+Startup selection for a manual server also skips ranges whose data candidates
+are all privileged and waits without the registry lock when no complete
+compliant range is free. While waiting it adds no row and does not rewrite the
+valid registrations already on disk. The row it eventually writes uses the
+final ``self.port`` and range; invalid configuration or an out-of-range
+avoidance result still raises ``ValueError`` instead of waiting.
 
 Stopping a server is terminal for its manual range. A stop with no outstanding
 loans removes its row; otherwise the row remains until the last outstanding loan

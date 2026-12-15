@@ -2945,7 +2945,9 @@ class TCP_Server_Base:  # TCP server class
     Attributes:
         host (str): Address the server socket binds to.
         port (int): Preferred port for binding and for allocation; a manual
-            server may move to a final base that avoids recorded ranges.
+            server may move to a compliant final base that avoids recorded
+            ranges and has an unprivileged data candidate; construction may
+            wait for one.
         clients (dict): Accepted connections keyed by ``(ip, port)``; each value
             holds ``socket``, ``address``, ``id`` and ``connected_time``.
         running (bool): True while the accept loop runs.
@@ -3006,7 +3008,8 @@ class TCP_Server_Base:  # TCP server class
                 "127.0.0.1".
             port (int): Preferred port to bind and the initial base of the manual
                 allocation range. A manual server may move to a final base that
-                avoids recorded ranges.
+                avoids recorded ranges and has an unprivileged data candidate;
+                construction waits if no such range is free.
             max_clients (int): Maximum concurrent clients in thread mode. In both
                 I/O modes, manual port allocation uses it to divide the range.
                 Defaults to 10.
@@ -3061,7 +3064,8 @@ class TCP_Server_Base:  # TCP server class
                 not satisfy ``0 < max_clients <= port_range_num``, the step is
                 not positive, or the complete range, including after it is
                 moved to avoid a recorded range, falls outside ``1..65535``.
-                Both endpoints are accepted.
+                Both endpoints are accepted. A valid configuration with no free
+                compliant range waits instead of raising.
             OSError: If the ``.Flow`` directories or ``decode_command_table.json``
                 cannot be created or read.
         """
@@ -8229,6 +8233,9 @@ class TCP_Server_Base:  # TCP server class
     @_config_lifecycle(starting=True)
     def start_TCP_Server(self):  # set up server socket
         """Bind the server socket, then accept clients until `stop` runs.
+
+        Binding uses the final ``(self.host, self.port)``; manual registration
+        may have moved the base to a compliant range during construction.
 
         Blocks the calling thread. A console command thread is started when
         ``is_input_command_in_console`` is True. Every accepted connection is

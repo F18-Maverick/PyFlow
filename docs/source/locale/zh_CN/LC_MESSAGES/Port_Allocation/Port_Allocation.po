@@ -795,6 +795,38 @@ msgstr ""
 "服务器停止后，等待中和之后的 ``palloc()`` 调用在自动和手动模式下都返回 ``None``，已停止的实例不能重新启动。未归还的手动借用仍可用 "
 "``pfree(port)`` 归还；最后一次有效归还会删除保留的范围登记。单条控制连接断开不等于停止。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:104
+#: ae002b37ba8b41d28c37d06d77446fd7
+msgid ""
+"At manual startup, after recorded-range avoidance and the complete-range "
+"check, the server skips a range whose data candidates are all privileged on "
+"the local address. The main port and whole range move together, preserving "
+"the step size and step count, until at least one data candidate is "
+"unprivileged. If every such position is occupied by a live registration, the "
+"constructor waits, releasing the registry lock between checks; it records no "
+"partial range and opens no listener while waiting. The final base is "
+"``self.port``, not the constructor argument. An invalid configuration or an "
+"ordinary avoidance result outside ``1..65535`` still raises ``ValueError``; "
+"waiting for a compliant range is not a configuration error."
+msgstr ""
+"手动启动时，在完成对已登记范围的避让和完整范围检查后，服务器会跳过所有数据候选在本机地址上均为特权端口的范围。主端口和整个范围一起移动，保持步长和步数，直到至少有一个数据候选为非特权端口。如果每个这样的位置都被仍有效的登记占用，构造器会等待，并在检查之间释放登记锁；等待期间不写入部分范围，也不打开监听器。最终基准是 "
+"``self.port``，而不是构造参数。非法配置或普通避让结果超出 ``1..65535`` 时仍抛出 "
+"``ValueError``；等待合规范围不属于配置错误。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:309
+#: cbee5a31b6d641d7abf3e8bd586ab7a4
+msgid ""
+"Startup selection for a manual server also skips ranges whose data "
+"candidates are all privileged and waits without the registry lock when no "
+"complete compliant range is free. While waiting it adds no row and does not "
+"rewrite the valid registrations already on disk. The row it eventually "
+"writes uses the final ``self.port`` and range; invalid configuration or an "
+"out-of-range avoidance result still raises ``ValueError`` instead of "
+"waiting."
+msgstr ""
+"手动服务器的启动选择也会跳过所有数据候选均为特权端口的范围，并在没有完整合规空闲范围时释放登记锁并等待。等待期间不新增登记行，也不改写磁盘上已有的有效登记。最终写入的登记行使用最终的 "
+"``self.port`` 和范围；非法配置或越界的避让结果仍抛出 ``ValueError``，而不是等待。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

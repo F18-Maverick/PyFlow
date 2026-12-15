@@ -797,6 +797,38 @@ msgstr ""
 "``None``，已停止的執行個體不能重新啟動。未歸還的手動借用仍可用 ``pfree(port)`` "
 "歸還；最後一次有效歸還會刪除保留的範圍登記。單一控制連線中斷不等於停止。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:104
+#: ae002b37ba8b41d28c37d06d77446fd7
+msgid ""
+"At manual startup, after recorded-range avoidance and the complete-range "
+"check, the server skips a range whose data candidates are all privileged on "
+"the local address. The main port and whole range move together, preserving "
+"the step size and step count, until at least one data candidate is "
+"unprivileged. If every such position is occupied by a live registration, the "
+"constructor waits, releasing the registry lock between checks; it records no "
+"partial range and opens no listener while waiting. The final base is "
+"``self.port``, not the constructor argument. An invalid configuration or an "
+"ordinary avoidance result outside ``1..65535`` still raises ``ValueError``; "
+"waiting for a compliant range is not a configuration error."
+msgstr ""
+"手動啟動時，在完成對已登記範圍的避讓與完整範圍檢查後，伺服器會略過所有資料候選在本機位址上均為特權埠的範圍。主埠與整個範圍一起移動，保持步長與步數，直到至少有一個資料候選為非特權埠。如果每個這樣的位置都被仍有效的登記佔用，建構器會等待，並在檢查之間釋放登記鎖；等待期間不寫入部分範圍，也不開啟監聽器。最終基準是 "
+"``self.port``，而不是建構參數。非法設定或一般避讓結果超出 ``1..65535`` 時仍拋出 "
+"``ValueError``；等待合規範圍不屬於設定錯誤。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:309
+#: cbee5a31b6d641d7abf3e8bd586ab7a4
+msgid ""
+"Startup selection for a manual server also skips ranges whose data "
+"candidates are all privileged and waits without the registry lock when no "
+"complete compliant range is free. While waiting it adds no row and does not "
+"rewrite the valid registrations already on disk. The row it eventually "
+"writes uses the final ``self.port`` and range; invalid configuration or an "
+"out-of-range avoidance result still raises ``ValueError`` instead of "
+"waiting."
+msgstr ""
+"手動伺服器的啟動選擇也會略過所有資料候選均為特權埠的範圍，並在沒有完整合規空閒範圍時釋放登記鎖並等待。等待期間不新增登記列，也不改寫磁碟上已有的有效登記。最終寫入的登記列使用最終的 "
+"``self.port`` 與範圍；非法設定或越界的避讓結果仍拋出 ``ValueError``，而不是等待。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "
