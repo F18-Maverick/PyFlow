@@ -140,6 +140,169 @@ def test_palloc_returns_without_waiting_when_a_port_is_free(monkeypatch, manual_
         server.stop()
 
 
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=0, port_range_num=2),
+            id="zero-step",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=-1, port_range_num=2),
+            id="negative-step",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=0, port_add_step=1, port_range_num=2),
+            id="zero-clients",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=3, port_add_step=1, port_range_num=2),
+            id="clients-past-steps",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=1, port_range_num=0),
+            id="zero-steps",
+        ),
+        pytest.param(
+            dict(port=2, max_clients=1, port_add_step=1, port_range_num=2),
+            id="range-starts-at-zero",
+        ),
+        pytest.param(
+            dict(port=65533, max_clients=1, port_add_step=1, port_range_num=2),
+            id="range-ends-at-65536",
+        ),
+    ],
+)
+def test_manual_port_configuration_rejects_invalid_values(
+    manual_registry, is_asynic_clients_io, overrides
+):
+    """Reject values outside the manual assignment contract before recording a range."""
+    with pytest.raises(ValueError):
+        TCP_Server_Base(
+            host="127.0.0.1",
+            is_extend_command=True,
+            is_print_log=False,
+            is_asynic_clients_io=is_asynic_clients_io,
+            is_hand_alloc_port=True,
+            **overrides,
+        )
+    assert not manual_registry.exists()
+    assert not manual_registry.with_name("server_port_lock.lock").exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+def test_manual_port_configuration_rejects_avoidance_overflow(
+    manual_registry, is_asynic_clients_io
+):
+    """Reject the moved range when avoiding a live registration passes port 65535."""
+    first = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65530,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=2,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        before = manual_registry.read_text(encoding="utf-8")
+        with pytest.raises(ValueError):
+            TCP_Server_Base(
+                host="127.0.0.1",
+                port=65530,
+                max_clients=1,
+                port_add_step=1,
+                port_range_num=2,
+                is_extend_command=True,
+                is_print_log=False,
+                is_asynic_clients_io=is_asynic_clients_io,
+                is_hand_alloc_port=True,
+            )
+        assert manual_registry.read_text(encoding="utf-8") == before
+        assert not manual_registry.with_name("server_port_lock.lock").exists()
+    finally:
+        first.stop()
+    assert not manual_registry.exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+def test_manual_port_configuration_accepts_endpoint_ranges(
+    manual_registry, is_asynic_clients_io
+):
+    """Allow a complete range whose lower or upper endpoint is exactly at a boundary."""
+    lower = TCP_Server_Base(
+        host="127.0.0.1",
+        port=1001,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=1000,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        assert lower.min_port == 1  # noqa: PLR2004
+        assert lower.max_port == 2002  # noqa: PLR2004
+        assert manual_registry.exists()
+    finally:
+        lower.stop()
+    assert not manual_registry.exists()
+
+    upper = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65532,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=2,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        assert upper.min_port == 65530  # noqa: PLR2004
+        assert upper.max_port == 65535  # noqa: PLR2004
+        assert manual_registry.exists()
+    finally:
+        upper.stop()
+    assert not manual_registry.exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(dict(port=65530, port_add_step=1, port_range_num=100), id="large-range"),
+        pytest.param(dict(port=MANUAL_PORT, port_add_step=0, port_range_num=100), id="zero-step"),
+        pytest.param(
+            dict(port=MANUAL_PORT, port_add_step=-1, port_range_num=100), id="negative-step"
+        ),
+        pytest.param(dict(port=MANUAL_PORT, max_clients=0, port_range_num=100), id="zero-clients"),
+        pytest.param(dict(port=MANUAL_PORT, port_range_num=0), id="zero-steps"),
+    ],
+)
+def test_automatic_port_mode_skips_manual_validation(
+    manual_registry, is_asynic_clients_io, overrides
+):
+    """Leave automatic mode outside the manual range-validation contract."""
+    server = TCP_Server_Base(
+        host="127.0.0.1",
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        **overrides,
+    )
+    try:
+        assert server.is_hand_alloc_port is False
+        assert not manual_registry.exists()
+    finally:
+        server.stop()
+
+
 def test_quit_command_replies_and_closes_the_connection():
     """Answer ``/quit`` and end the session.
 
