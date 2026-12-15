@@ -1,11 +1,13 @@
 """Integration tests for Server manual port registration and binding."""
 
 import ast
+import socket
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from helpers import background_call, free_port
 
 from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Server_Base
@@ -513,3 +515,191 @@ def test_forward_relay_preserves_os_and_fixed_port(make_server, monkeypatch, por
     assert errors
     assert fid not in server._receive_transfers
     assert (target, 8) not in server._forward_relays
+
+
+def test_stop_without_loans_releases_range_and_forbids_restart(make_server):
+    server = make_server(35509)
+    record = Path(server.port_temp_info_path)
+    assert record.exists()
+    server.stop()
+    assert server.palloc() is None
+    assert not record.exists()
+    assert server.start_TCP_Server() is False
+    server.stop()
+    assert not record.exists()
+
+
+def test_stop_retains_range_until_last_loan_return(make_server):
+    server = make_server(35509)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    server.stop()
+    assert server.palloc() is None
+    assert record.exists()
+    rows = _rows(server)
+    assert len(rows) == 1
+    assert rows[0]["server_id"] == server.server_num
+    server.stop()
+    assert record.exists()
+    server.pfree(loan)
+    assert not record.exists()
+    server.pfree(loan)
+    assert not record.exists()
+
+
+def test_stop_wakes_port_waiters(make_server, monkeypatch):
+    server = make_server(35509)
+    loans = [server.palloc() for _ in range(7)]
+    waiting = threading.Event()
+    real_wait = server._port_loan_condition.wait
+
+    def observe_wait(timeout=None):
+        waiting.set()
+        return real_wait(timeout)
+
+    monkeypatch.setattr(server._port_loan_condition, "wait", observe_wait)
+    pending = background_call(server.palloc)
+    assert waiting.wait(2.0)
+    server.stop()
+    assert pending.result(timeout=2.0) is None
+    assert server.palloc() is None
+    record = Path(server.port_temp_info_path)
+    assert record.exists()
+    for port in loans:
+        server.pfree(port)
+    assert not record.exists()
+
+
+def test_palloc_winning_delivery_survives_stop(make_server, monkeypatch):
+    server = make_server(35509)
+    entered = threading.Event()
+    release = threading.Event()
+    original = server._file_palloc
+
+    def slow_file_palloc():
+        entered.set()
+        assert release.wait(2.0)
+        return original()
+
+    monkeypatch.setattr(server, "_file_palloc", slow_file_palloc)
+    pending = background_call(server.palloc)
+    assert entered.wait(2.0)
+    stopping = background_call(server.stop)
+    release.set()
+    port = pending.result(timeout=2.0)
+    assert port is not None
+    stopping.result(timeout=2.0)
+    record = Path(server.port_temp_info_path)
+    assert record.exists()
+    server.pfree(port)
+    assert not record.exists()
+
+
+def test_automatic_server_stop_cancels_port_allocation(isolated_tcp_files):
+    server = TCP_Server_Base(
+        host="127.0.0.1",
+        port=35509,
+        is_extend_command=True,
+        is_print_log=False,
+        is_enable_encrypto=False,
+    )
+    try:
+        assert server.palloc() == 0
+        server.stop()
+        assert server.palloc() is None
+        server.pfree(35511)
+        assert server.start_TCP_Server() is False
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("port", [None, 0, 40000])
+def test_stopped_server_rejects_temporary_listener(make_server, port):
+    server = make_server(35509)
+    server.stop()
+    with pytest.raises(RuntimeError):
+        server.create_temporary_server(lambda *args: None, port=port)
+
+
+@pytest.mark.parametrize("bind_port", [None, 0, 40000])
+def test_stopped_server_rejects_temporary_client(make_server, bind_port):
+    server = make_server(35509)
+    server.stop()
+    with pytest.raises(RuntimeError):
+        server.create_temporary_client("127.0.0.1", 9, bind_port=bind_port)
+
+
+def test_three_instance_stop_and_id_reuse_keep_non_last_rows(make_server):
+    first = make_server(35509)
+    record = Path(first.port_temp_info_path)
+    loan = first.palloc()
+    first.stop()
+    assert record.exists()
+
+    second = make_server(36509)
+    second.stop()
+    assert [row["server_id"] for row in _rows(first)] == [first.server_num]
+
+    third = make_server(35509)
+    assert third.server_num == second.server_num
+    assert (third.port, third.min_port, third.max_port) == (35517, 35514, 35521)
+    second.stop()
+    assert [row["server_id"] for row in _rows(third)] == [
+        first.server_num,
+        third.server_num,
+    ]
+
+    first.pfree(loan)
+    assert [row["server_id"] for row in _rows(third)] == [third.server_num]
+    third.stop()
+    assert not record.exists()
+
+
+def test_temporary_server_stop_during_bind_rejects_delivery(make_server, monkeypatch):
+    candidate = free_port()
+    server = make_server(candidate - 2, max_clients=1, port_range_num=1)
+    record = Path(server.port_temp_info_path)
+    real_socket = socket.socket
+    created = []
+
+    class StopOnBind(real_socket):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+        def bind(self, address):
+            super().bind(address)
+            server.stop()
+
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", StopOnBind)
+    with pytest.raises(RuntimeError):
+        server.create_temporary_server(lambda *args: None)
+    assert created
+    assert all(sock.fileno() == -1 for sock in created)
+    assert not record.exists()
+
+
+def test_temporary_client_stop_during_connect_rejects_delivery(make_server, monkeypatch):
+    server = make_server(35509)
+    real_socket = socket.socket
+    created = []
+
+    class StopOnConnect(real_socket):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+        def connect(self, address):
+            super().connect(address)
+            server.stop()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        target = listener.getsockname()
+        monkeypatch.setattr(connect_tcp_module.socket, "socket", StopOnConnect)
+        with pytest.raises(RuntimeError):
+            server.create_temporary_client(target[0], target[1], bind_port=0)
+    assert created
+    assert all(sock.fileno() == -1 for sock in created)
+    assert not Path(server.port_temp_info_path).exists()

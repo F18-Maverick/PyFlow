@@ -723,3 +723,35 @@ def test_registration_io_failure_reaches_waiters_and_does_not_poison_reconnect(
     second = delayed.exception(timeout=WAIT)
     assert type(second) is type(first) and second is not first
     assert (second.errno, second.filename) == (first.errno, str(record))
+
+
+def test_server_stop_from_custom_worker_retains_range_until_loan_return(tmp_path):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=1,
+        port_range_num=1,
+    )
+    client = _client(tmp_path, "client", server.port)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    stopped = threading.Event()
+
+    def stop_self(_client_socket, _client_address, _command):
+        server.stop()
+        stopped.set()
+
+    server.register_command("/stop_self", stop_self, "server", run_in_thread=True)
+    try:
+        assert client.connect()
+        client.send_message(client.client_socket, "/stop_self")
+        assert stopped.wait(WAIT)
+        assert wait_until(lambda: not server_thread.is_alive(), timeout=WAIT)
+        assert server.palloc() is None
+        assert record.exists()
+        server.pfree(loan)
+        assert not record.exists()
+    finally:
+        client.close()
+        _stop_server(server, server_thread)
