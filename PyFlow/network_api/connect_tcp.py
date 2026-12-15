@@ -3156,6 +3156,8 @@ class TCP_Server_Base:  # TCP server class
         # reports it, and a manual-mode instance is live while it holds a range.
         self.running = False
         self._stopped = False  # a stop() before start_TCP_Server() must stick
+        self._port_loan_condition = threading.Condition()
+        self._port_range_released = False
         self._alloc_port(port_add_step, port_range_num)
         self.server_socket = None
         self.clients = {}  # store client info
@@ -3780,11 +3782,17 @@ class TCP_Server_Base:  # TCP server class
                 self._server_port_temp_info_file_unlock()
 
     def _free_port(self):
-        """Release this server's reserved port range.
+        """Release this server's reserved port range once it is idle.
 
         No-op unless ``is_hand_alloc_port`` is True.
         """
         if self.is_hand_alloc_port == True:
+            with self._port_loan_condition:
+                if self._port_range_released or not self._stopped:
+                    return
+                if any(port != self.port for port in self.all_allocated_ports_list):
+                    return
+                self._port_range_released = True
             while self._is_server_port_temp_info_file_locked():
                 time.sleep(0.1)
             self._server_port_temp_info_file_lock()
@@ -3840,7 +3848,6 @@ class TCP_Server_Base:  # TCP server class
         self.port_range_num = port_range_num
         self.add_latest_port = self.port + 1
         self.minus_latest_port = self.port
-        self._port_loan_condition = threading.Condition()
         self.each_client_port_range = int(self.port_range_num / self.max_clients)
         if os.path.exists(self.port_temp_info_path) == False:
             self.server_num = 0
@@ -3860,6 +3867,7 @@ class TCP_Server_Base:  # TCP server class
                 "started_at": time.time(),
             }
             self.server_port_info.append(each_server_info)
+            self._server_port_record = each_server_info.copy()
             with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                 f.write(str(self.server_port_info))
         else:
@@ -3902,21 +3910,23 @@ class TCP_Server_Base:  # TCP server class
                 "started_at": time.time(),
             }
             self.server_port_info.append(each_server_info)
+            self._server_port_record = each_server_info.copy()
             with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                 f.write(str(self.server_port_info))
 
     def _hand_free_port(self):
-        """Drop this server's entry from the on-disk port range record."""
+        """Drop this server's original entry from the on-disk port range record."""
         self.port_temp_info_path = os.path.join(self.project_temp_info_dir, "server_port_info.log")
+        record = getattr(self, "_server_port_record", None)
+        if record is None:
+            return
         if os.path.exists(self.port_temp_info_path):
             with open(self.port_temp_info_path, "r", encoding="utf-8") as f:
                 self.server_port_info = ast.literal_eval(f.read())
-            # rebuild instead of deleting by index: other live instances keep
-            # their entries, so this one is not necessarily the last, and a
-            # shrinking list would make the next index run past its end
-            self.server_port_info = [
-                entry for entry in self.server_port_info if entry["server_id"] != self.server_num
-            ]
+            try:
+                self.server_port_info.remove(record)
+            except ValueError:
+                return  # already removed; never consume a reused server_id
             if len(self.server_port_info) == 0:
                 os.remove(self.port_temp_info_path)
             else:
@@ -3934,10 +3944,12 @@ class TCP_Server_Base:  # TCP server class
             int: Allocated port, or 0 when allocation is disabled
                 (``is_hand_alloc_port`` False).
         """
-        if not self.is_hand_alloc_port:
-            return 0
         with self._port_loan_condition:
             while True:
+                if self._stopped:
+                    return None
+                if not self.is_hand_alloc_port:
+                    return 0
                 alloc_port = self._file_palloc()
                 if alloc_port is not None:
                     return alloc_port
@@ -3972,6 +3984,9 @@ class TCP_Server_Base:  # TCP server class
             else:
                 self._spy_pfree(port)
             self._port_loan_condition.notify_all()
+            stopped = self._stopped
+        if stopped:
+            self._free_port()
 
     def _file_palloc(self):
         """Allocate the next port above the base, or the first free one in range.
@@ -4589,6 +4604,11 @@ class TCP_Server_Base:  # TCP server class
         Raises:
             RuntimeError: If ``port`` is None and no port can be allocated.
         """
+        with self._port_loan_condition:
+            stopped = self._stopped
+        if stopped:
+            raise RuntimeError("Server has stopped")
+        borrowed = port is None
         if port is None:
             port = self.palloc()
             if port is None:
@@ -4598,6 +4618,13 @@ class TCP_Server_Base:  # TCP server class
         server_socket.bind((self.host, port))
         server_socket.listen(max_connections)
         bound_port = server_socket.getsockname()[1]
+        with self._port_loan_condition:
+            stopped = self._stopped
+        if stopped:
+            server_socket.close()
+            if borrowed:
+                self.pfree(port)
+            raise RuntimeError("Server has stopped")
         stop_event = threading.Event()
 
         def server_loop():
@@ -4634,10 +4661,19 @@ class TCP_Server_Base:  # TCP server class
             tuple: ``(client_socket, thread, stop_event)``; setting ``stop_event``
                 ends the receiver thread.
         """
+        with self._port_loan_condition:
+            stopped = self._stopped
+        if stopped:
+            raise RuntimeError("Server has stopped")
         client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if bind_port is not None:
             client_sock.bind((self.host, bind_port))
         client_sock.connect((server_host, server_port))
+        with self._port_loan_condition:
+            stopped = self._stopped
+        if stopped:
+            client_sock.close()
+            raise RuntimeError("Server has stopped")
         stop_event = threading.Event()
 
         def receiver():
@@ -8390,7 +8426,9 @@ class TCP_Server_Base:  # TCP server class
 
     def _retire_server(self):
         with self.client_lock:
-            self._stopped = True
+            with self._port_loan_condition:
+                self._stopped = True
+                self._port_loan_condition.notify_all()
             self.running = False
             listener = self.server_socket  # candidate or active; no later start can replace it
             pending = tuple(self._pending_accepts)
