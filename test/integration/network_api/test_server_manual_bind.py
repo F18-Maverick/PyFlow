@@ -1,6 +1,7 @@
 """Integration tests for Server manual port registration and binding."""
 
 import ast
+import threading
 import time
 from pathlib import Path
 
@@ -151,3 +152,65 @@ def test_registration_keeps_valid_rows_and_ignores_stale_overlap(make_server):
     rows = _rows(server)
     assert [row["port"] for row in rows] == [40000, 35509]
     assert rows[0] == existing
+
+
+def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
+    """A full range wakes at most one borrower for each returned port."""
+    server = make_server(35509)
+    held = [server.palloc() for _ in range(7)]
+    assert held == [35511, 35512, 35513, 35510, 35508, 35507, 35506]
+
+    results = []
+    results_lock = threading.Lock()
+    results_changed = threading.Condition(results_lock)
+    all_waiting = threading.Event()
+    entered_lock = threading.Lock()
+    entered = 0
+    waiter_count = 3
+    real_wait = server._port_loan_condition.wait
+
+    def counted_wait(*args, **kwargs):
+        nonlocal entered
+        with entered_lock:
+            entered += 1
+            if entered >= waiter_count:
+                all_waiting.set()
+        return real_wait(*args, **kwargs)
+
+    server._port_loan_condition.wait = counted_wait
+    start = threading.Barrier(waiter_count)
+
+    def borrow():
+        start.wait()
+        port = server.palloc()
+        with results_changed:
+            results.append(port)
+            results_changed.notify_all()
+
+    threads = [
+        threading.Thread(target=borrow, daemon=True) for _ in range(waiter_count)
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        assert all_waiting.wait(2.0)
+        for released in (35512, 35507, 35510):
+            assert released in held
+            held.remove(released)
+            with results_changed:
+                before = len(results)
+            server.pfree(released)
+            with results_changed:
+                assert results_changed.wait_for(lambda: len(results) == before + 1, timeout=2.0)
+                assert results[-1] == released
+        for thread in threads:
+            thread.join(2.0)
+            assert not thread.is_alive()
+        assert results == [35512, 35507, 35510]
+    finally:
+        server._port_loan_condition.wait = real_wait
+        for thread in threads:
+            thread.join(2.0)
+    for port in held + results:
+        server.pfree(port)
+    assert server.all_allocated_ports_list == [server.port]

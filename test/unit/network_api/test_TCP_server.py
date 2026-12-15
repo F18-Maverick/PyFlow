@@ -303,6 +303,156 @@ def test_automatic_port_mode_skips_manual_validation(
         server.stop()
 
 
+@pytest.fixture
+def manual_port_server(manual_registry):
+    servers = []
+
+    def make(port, *, port_add_step=1, port_range_num=3):
+        server = TCP_Server_Base(
+            host="127.0.0.1",
+            port=port,
+            max_clients=1,
+            port_add_step=port_add_step,
+            port_range_num=port_range_num,
+            is_extend_command=True,
+            is_print_log=False,
+            is_hand_alloc_port=True,
+        )
+        servers.append(server)
+        return server
+
+    yield make
+    for server in reversed(servers):
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    ("step", "count", "expected"),
+    [
+        pytest.param(
+            1,
+            3,
+            [35511, 35512, 35513, 35510, 35508, 35507, 35506],
+            id="step-1",
+        ),
+        pytest.param(2, 2, [35512, 35514, 35510, 35507, 35505], id="step-2"),
+    ],
+)
+def test_manual_port_allocations_cover_every_candidate_once(
+    manual_port_server, step, count, expected
+):
+    """Exhaust both directions and compare each loan with an independent set."""
+    server = manual_port_server(35509, port_add_step=step, port_range_num=count)
+    held = {server.port}
+    for port in expected:
+        borrowed = server.palloc()
+        assert borrowed == port
+        assert borrowed not in held
+        held.add(borrowed)
+        assert len(server.all_allocated_ports_list) == len(held)
+        assert set(server.all_allocated_ports_list) == held
+    for port in reversed(expected):
+        server.pfree(port)
+    assert server.all_allocated_ports_list == [server.port]
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [
+        pytest.param(35511, id="first"),
+        pytest.param(35512, id="upward-middle"),
+        pytest.param(35513, id="upper-boundary"),
+        pytest.param(35510, id="upward-rescan"),
+        pytest.param(35507, id="downward-middle"),
+        pytest.param(35506, id="lower-boundary"),
+    ],
+)
+def test_manual_port_returned_candidate_can_be_borrowed_again(
+    manual_port_server, returned
+):
+    """Each returned kind of candidate is obtainable again without duplication."""
+    server = manual_port_server(35509)
+    held = [server.palloc() for _ in range(7)]
+    assert returned in held
+    server.pfree(returned)
+    assert returned not in server.all_allocated_ports_list
+    assert server.palloc() == returned
+    assert server.all_allocated_ports_list.count(returned) == 1
+
+
+def test_manual_port_early_return_does_not_reissue_a_live_loan(manual_port_server):
+    """Returning 35511 must not hand out the still-lent 35512."""
+    server = manual_port_server(35509)
+    first = server.palloc()
+    second = server.palloc()
+    assert (first, second) == (35511, 35512)  # noqa: PLR2004
+    server.pfree(first)
+    replacement = server.palloc()
+    assert replacement != second
+    assert server.all_allocated_ports_list.count(second) == 1
+    server.pfree(second)
+    assert second not in server.all_allocated_ports_list
+    assert replacement in server.all_allocated_ports_list
+
+
+def test_manual_port_invalid_returns_leave_state_unchanged(
+    manual_port_server, manual_registry
+):
+    """Ignore main, zero, unborrowed, out-of-range and already-returned ports."""
+    server = manual_port_server(35509)
+    first = server.palloc()
+    server.palloc()
+    server.pfree(first)
+    record = manual_registry.read_bytes()
+    state = (
+        list(server.all_allocated_ports_list),
+        server.add_latest_port,
+        server.minus_latest_port,
+    )
+    for port in (35509, 0, 1, 35599, 35510, first):
+        server.pfree(port)
+        assert list(server.all_allocated_ports_list) == state[0]
+        assert (server.add_latest_port, server.minus_latest_port) == state[1:]
+        assert manual_registry.read_bytes() == record
+
+
+def test_manual_port_return_updates_only_its_direction(manual_port_server):
+    """An upward return leaves the downward cursor alone, and vice versa."""
+    server = manual_port_server(35509, port_add_step=1, port_range_num=1)
+    upward = server.palloc()
+    assert upward == 35511  # noqa: PLR2004
+    assert (server.add_latest_port, server.minus_latest_port) == (35511, 35509)
+    server.pfree(upward)
+    assert (server.add_latest_port, server.minus_latest_port) == (35510, 35509)
+
+    assert server.palloc() == 35511  # noqa: PLR2004
+    assert server.palloc() == 35510  # noqa: PLR2004
+    downward = server.palloc()
+    assert downward == 35508  # noqa: PLR2004
+    upward_cursor = server.add_latest_port
+    server.pfree(downward)
+    assert server.add_latest_port == upward_cursor
+    assert server.minus_latest_port == server.port
+
+
+def test_automatic_port_mode_pfree_is_noop(manual_registry):
+    """Automatic mode allocates 0 and ignores every release."""
+    server = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65530,
+        is_extend_command=True,
+        is_print_log=False,
+    )
+    try:
+        before = list(server.all_allocated_ports_list)
+        assert server.palloc() == 0
+        server.pfree(server.port)
+        server.pfree(0)
+        assert server.all_allocated_ports_list == before
+    finally:
+        server.stop()
+
+
 def test_quit_command_replies_and_closes_the_connection():
     """Answer ``/quit`` and end the session.
 
