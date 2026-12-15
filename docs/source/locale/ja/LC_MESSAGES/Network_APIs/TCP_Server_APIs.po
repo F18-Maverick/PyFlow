@@ -1791,16 +1791,21 @@ msgstr ""
 "`palloc` "
 "メソッドを使用すると、ポートを取得できます。この機能を使用する場合、このメソッドには割り当てモード検出機能がすでに実装されているため、ポートの割り当てモードを気にする必要はありません。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:997
-#: dee22bb387e140e9ae43d6ebc9afbd58
-#, fuzzy
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
+#: 4a06c6aa39a742969502d8b1270b4ac5
 msgid ""
-"The `pfree` method allows you to free a port. Like the `palloc` method, "
-"you don't need to worry about the port allocation mode when using this "
-"method."
+"The `pfree` method allows you to free a port. Like the `palloc` method, you "
+"don't need to worry about the port allocation mode when using this method. "
+"In manual mode a valid return removes one loan and adjusts only the cursor "
+"for its direction. Returning the main port, ``0``, an out-of-range number, "
+"an unborrowed number or a number already returned is ignored. Return each "
+"concrete loan once; after the number is lent again, a second ``pfree`` with "
+"the old number would release the new loan."
 msgstr ""
-"`pfree` メソッドを使用すると、`p​​alloc` "
-"メソッドと同様にポートを解放できます。このメソッドを使用するときにポート割り当てモードを気にする必要はありません。"
+"`pfree` メソッドはポートを解放します。`palloc` "
+"メソッドと同様、このメソッドの使用時にポート割り当てモードを気にする必要はありません。手動モードでは、有効な返却が 1 "
+"件の貸出を削除し、その方向のカーソルだけを調整します。メインポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みの番号を返却しても無視されます。実際の貸出ごとに "
+"1 回返却してください。番号が再び貸し出された後に古い番号で ``pfree`` を呼ぶと、新しい貸出を解放してしまいます。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2128,6 +2133,30 @@ msgstr ""
 "内に収まる必要があり、記録済みの範囲を避けるためにサーバーが基準を移動した後も同様です。両端点も使用できます。無効な手動設定は新しい範囲が記録される前に "
 "``ValueError`` "
 "を発生させ、ロックファイルを残さず、既存の有効な登録を変更しません。範囲は切り詰められず、サーバーは自動モードにフォールバックしません。自動モードはこれらのチェックの対象外です。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
+#: b813cb7574bd4a27b94268a9879cb7ee
+msgid ""
+"The `palloc` method allows you to get a port. When using this function, you "
+"don't need to worry about the port allocation mode, because an allocation "
+"mode detector is already implemented in this method. In manual mode it never "
+"returns the main listening port or a port already lent by this server, and "
+"it waits for a valid return while every candidate is lent. The former "
+"``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
+"(subtractive) methods are no longer public; use ``palloc()`` and "
+"``pfree(port)`` instead. The server itself reserves and releases its range "
+"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
+"call the old ``alloc_port``/``free_port`` or "
+"``hand_alloc_port``/``hand_free_port`` helpers."
+msgstr ""
+"`palloc` "
+"メソッドはポートを取得します。この関数を使用するとき、ポート割り当てモードを気にする必要はありません。モード検出がこのメソッド内に実装されているためです。手動モードでは、メイン待受ポートやこのサーバーがすでに貸し出したポートを決して返さず、すべての候補が貸し出されている間は有効な返却を待ちます。従来の "
+"``file_palloc``/``file_pfree``（加算）と "
+"``spy_palloc``/``spy_pfree``（減算）メソッドは公開されなくなりました。代わりに ``palloc()`` と "
+"``pfree(port)`` "
+"を使用してください。サーバー自身は起動時と停止時に永続ログで範囲を予約および解放します（自動モードでは何もしません）。古い "
+"``alloc_port``/``free_port`` や ``hand_alloc_port``/``hand_free_port`` "
+"ヘルパーを呼び出さないでください。"
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

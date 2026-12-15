@@ -1768,16 +1768,21 @@ msgstr ""
 "`palloc` 메소드를 사용하면 포트를 얻을 수 있습니다. 이 기능을 사용할 때 할당 모드 감지기가 이 메서드에 이미 구현되어 "
 "있으므로 포트 할당 모드에 대해 걱정할 필요가 없습니다."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:997
-#: dee22bb387e140e9ae43d6ebc9afbd58
-#, fuzzy
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
+#: 4a06c6aa39a742969502d8b1270b4ac5
 msgid ""
-"The `pfree` method allows you to free a port. Like the `palloc` method, "
-"you don't need to worry about the port allocation mode when using this "
-"method."
+"The `pfree` method allows you to free a port. Like the `palloc` method, you "
+"don't need to worry about the port allocation mode when using this method. "
+"In manual mode a valid return removes one loan and adjusts only the cursor "
+"for its direction. Returning the main port, ``0``, an out-of-range number, "
+"an unborrowed number or a number already returned is ignored. Return each "
+"concrete loan once; after the number is lent again, a second ``pfree`` with "
+"the old number would release the new loan."
 msgstr ""
-"`pfree` 방법을 사용하면 `palloc` 방법과 마찬가지로 포트를 해제할 수 있으므로 이 방법을 사용할 때 포트 할당 모드에 "
-"신경 쓸 필요가 없습니다."
+"`pfree` 메서드는 포트를 해제합니다. `palloc` 메서드와 마찬가지로 이 메서드를 사용할 때 포트 할당 모드를 걱정할 필요가 "
+"없습니다. 수동 모드에서는 유효한 반환이 대출 하나를 제거하고 해당 방향의 커서만 조정합니다. 기본 포트, ``0``, 범위를 벗어난 "
+"번호, 대출되지 않은 번호 또는 반환된 번호를 반환해도 무시됩니다. 실제 대출마다 한 번씩 반환하세요. 번호가 다시 대출된 후 예전 "
+"번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2104,6 +2109,29 @@ msgstr ""
 "마찬가지입니다. 양 끝점도 허용됩니다. 잘못된 수동 설정은 새 범위를 기록하기 전에 ``ValueError``를 발생시켜 잠금 파일을 "
 "남기지 않고 기존의 유효한 등록을 변경하지 않습니다. 범위는 잘리지 않으며 서버는 자동 모드로 전환되지 않습니다. 자동 모드는 이 검사의 "
 "대상이 아닙니다."
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
+#: b813cb7574bd4a27b94268a9879cb7ee
+msgid ""
+"The `palloc` method allows you to get a port. When using this function, you "
+"don't need to worry about the port allocation mode, because an allocation "
+"mode detector is already implemented in this method. In manual mode it never "
+"returns the main listening port or a port already lent by this server, and "
+"it waits for a valid return while every candidate is lent. The former "
+"``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
+"(subtractive) methods are no longer public; use ``palloc()`` and "
+"``pfree(port)`` instead. The server itself reserves and releases its range "
+"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
+"call the old ``alloc_port``/``free_port`` or "
+"``hand_alloc_port``/``hand_free_port`` helpers."
+msgstr ""
+"`palloc` 메서드는 포트를 가져옵니다. 이 함수를 사용할 때 포트 할당 모드를 걱정할 필요가 없습니다. 이 메서드에 모드 감지가 "
+"이미 구현되어 있기 때문입니다. 수동 모드에서는 기본 수신 포트나 이 서버가 이미 대출한 포트를 절대 반환하지 않으며, 모든 후보가 "
+"대출된 동안 유효한 반환을 기다립니다. 기존의 ``file_palloc``/``file_pfree``(상향)와 "
+"``spy_palloc``/``spy_pfree``(하향) 메서드는 더 이상 공개되지 않습니다. 대신 ``palloc()``과 "
+"``pfree(port)``를 사용하세요. 서버 자체는 시작 및 중지 시 영구 로그에서 범위를 예약하고 해제합니다(자동 모드에서는 아무 "
+"작업도 하지 않음). 이전 ``alloc_port``/``free_port`` 또는 "
+"``hand_alloc_port``/``hand_free_port`` 도우미를 호출하지 마세요."
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

@@ -189,17 +189,22 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "2 つの独立した割り当て「方向」が維持されます。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**加算割り当て** – カーソルは ``port+1`` から始まり、ポートを渡す*前に* ``port_add_step`` "
+"だけ進むため、最初に実際に返される加算ポートは ``port + 1 + port_add_step``（デフォルトのステップでは "
+"``port+2``）です。前方ステップとフォールバックスキャンは、共有貸出テーブルにすでにあるポートをスキップします。カーソルが "
+"``max_port`` を超える場合、フォールバックスキャンは ``port+1`` から ``max_port`` まで "
+"``port_add_step`` ずつ上方向に走査し（``max_port`` を含む）、最初の空き候補を返します。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -258,34 +263,39 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "追加的な割り当ては次のように機能します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:149
+#: 5129b2f592414db8968be5cb4b0fbc03
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"The first port that is not already in the shared loan table is returned. If "
+"none is found, additive allocation fails."
 msgstr ""
-"次の追加ステップが最大許容値を超える場合、アロケータは残りのすべてのポートを追加方向にスキャンします (``port+1`` から開始して "
-"``port_add_step`` ずつ、``max_port`` まで) "
-"までスキャンします。グローバル割り当てリストにまだ存在しない最初のポートが返されます。何も見つからない場合、追加の割り当ては失敗します。"
+"次の加算ステップが最大許容値を超える場合、アロケーターは加算方向の残りのすべてのポート（``port+1`` から ``port_add_step`` "
+"ずつ、``max_port`` まで、``max_port`` "
+"を含む）を走査します。共有貸出テーブルにまだない最初のポートを返します。見つからない場合、加算割り当ては失敗します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:158
+#: 1017aa4005e046e8b68c4e97234fc9df
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table, it is skipped and the "
+"full-range scan above runs; otherwise the candidate is added to the table "
+"and returned."
 msgstr ""
-"それ以外の場合、追加ポインタは ``port_add_step`` "
-"によって進められ、新しいポートがグローバル割り当てリストに追加され、そのポートが返されます。"
+"それ以外の場合、加算ポインタは ``port_add_step`` "
+"だけ進みます。新しい候補がすでに共有貸出テーブルにある場合はそれをスキップし、上記の全範囲スキャンを実行します。そうでなければ、その候補をテーブルに追加して返します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:164
+#: 6534294fc4fc4969af094e7175dd029e
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "減算割り当ては対称的に機能し、「port」から「min_port」まで（ただし、「min_port」は含まない）下方向にスキャンします。"
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
+"main ``port`` is reserved and is not a candidate."
+msgstr ""
+"減算割り当ては対称的に動作し、``port - port_add_step`` から ``min_port`` "
+"まで下方向に走査し（含む）、貸出済みポートをスキップします。メインの ``port`` は予約されており、候補ではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -297,28 +307,40 @@ msgstr "手動モードでの pfree() の動作"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "``pfree(port)`` 経由でポートが解放される場合:"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "ポートは、グローバル割り当てリスト (存在する場合) から削除されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "加算ポインタは ``port_add_step`` によって **デクリメント**されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "減算ポインタは ``port_add_step`` によって **インクリメント**されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "これらのポインタ調整は、最初にポートが割り当てられた方向に関係なく発生します。これにより、解放されたポートを将来の割り当てで再利用できるようになります。"
+"The number is removed from the shared loan table."
+msgstr ""
+"その番号は共有貸出テーブルから削除されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"貸し出した方向のカーソルだけが調整され、もう一方の方向のカーソルは動きません。返却された番号は同じ方向で再び貸し出せます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"待機中の呼び出し元に通知されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"メインの待受ポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みでまだ再貸出されていない番号を返却しても無視されます。貸出テーブル、両方のカーソル、登録は変わりません。返却された番号は再び貸し出せるため、その後に古い番号で "
+"``pfree`` を呼ぶと新しい貸出を解放する可能性があり、これは呼び出し元の誤用です。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -531,26 +553,34 @@ msgstr "パブリック API 定義"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### サーバー側のポート割り当て API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
-msgstr "使用可能なポート番号を返します。自動モードでは、「0」を返します。手動モードでは、構成された範囲から具体的なポートが返され、ポートが使用可能になるまで無期限に再試行されます。"
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
+msgstr ""
+"``palloc()`` は利用可能なポート番号を返します。自動モードでは ``0`` "
+"を返します。手動モードでは設定された範囲から具体的なポートを返し、メイン待受ポートやこのサーバーがすでに貸し出したポートは決して返しません。すべての候補が貸し出されている間は有効な返却を待ち、0.1 "
+"秒後に再確認します。借出の固定タイムアウトはありません。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
 msgstr ""
-"以前に ``palloc()`` "
-"によって取得されたポートを解放します。自動モードでは何も起こりません。手動モードでは、内部割り当てリストからポートを削除し、割り当てポインタを調整します。"
+"``pfree(port)`` は以前 ``palloc()`` "
+"で取得したポートを解放します。自動モードでは何も行いません。手動モードでは、有効な返却が 1 "
+"件の貸出を削除し、その方向のカーソルだけを調整します。メインポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みの番号を返却しても無視されます。同じサーバーで実際の貸出ごとに "
+"1 回返却してください。番号が再び貸し出された後に古い番号で ``pfree`` を呼ぶと、新しい貸出を解放してしまいます。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -701,6 +731,63 @@ msgstr ""
 "内に収まる必要があり、両端点も使用できます。サーバーは設定された範囲を検査し、記録済みの範囲を避けるために基準を移動した後、記録しようとする範囲を再度検査します。無効な設定は初期化時に "
 "``ValueError`` "
 "を発生させます。範囲は切り詰められず、自動モードにフォールバックせず、新しい登録の書き込みやロックファイルの残留も行いません。既存の有効な登録は書き換えられません。自動モードはこれらのチェックの対象外です。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**減算割り当て** – ``port`` から始まり、毎回 ``port_add_step`` ずつ下方向に移動します（最初に返されるポート: "
+"``port - port_add_step``）。フォールバックスキャンは ``port - port_add_step`` "
+"から始まり、``min_port`` まで下方向に走査し（含む）、貸出済みポートをスキップします。メインの ``port`` "
+"自体は決して貸し出されません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"サーバーでは、両方向が 1 つの貸出テーブルと 1 "
+"つのコンディションを共有します。ある方向の割り当てと、他の方向の返却または割り当ては同じ貸出情報を参照し、有効な返却は待機中の呼び出し元を起きます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:129
+#: 918ebb94f27d4c17b2ff534c96695773
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation returns a port, that port is returned "
+"immediately. Otherwise, it tries subtractive allocation. If subtractive "
+"allocation also fails (meaning no ports are available in either direction), "
+"the server waits on its instance condition and retries after 0.1 seconds; a "
+"valid return notifies the waiting callers. Only the exhausted round pays "
+"that wait; a successful ``palloc()`` returns straight away. On a client with "
+"a registered range, returning a port wakes waiting callers; external holders "
+"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
+"retry interval, not a timeout for the borrow."
+msgstr ""
+"手動モードで ``palloc()`` "
+"が呼ばれると、まず加算割り当てを試します。加算割り当てがポートを返せば、そのポートをすぐに返します。そうでなければ減算割り当てを試します。減算割り当ても失敗した場合（両方向に利用可能なポートがない場合）、サーバーはインスタンスのコンディションで待機し、0.1 "
+"秒後に再試行します。有効な返却は待機中の呼び出し元に通知します。この待機を支払うのは枯渇したラウンドだけで、成功した ``palloc()`` "
+"はすぐに返ります。範囲が登録されたクライアントでは、ポートの返却が待機中の呼び出し元を起きます。外部の保持者はクライアントに通知しないため、クライアントも "
+"0.1 秒後に再確認します。これは再試行間隔であり、借出のタイムアウトではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"クライアントは、ローカルベースに対する同じ開始カーソル、候補順序、ステップサイズ、および境界を含むフォールバックスキャンを使用します。すでに貸し出されたポートとローカルアドレス上で特権ポートであるポートをスキップし、候補を貸し出す前に "
+"``client_host`` で ``bind()`` "
+"を試します。プローブは閉じられますが、呼び出し元のソケット用にポートを予約するものではありません。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

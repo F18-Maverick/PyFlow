@@ -189,17 +189,22 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "두 가지 독립적인 할당 \"방향\"이 유지됩니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**상향 할당** – 커서는 ``port+1``에서 시작하며 포트를 내주기 *전에* ``port_add_step``만큼 전진하므로, 처음 "
+"실제로 반환되는 상향 포트는 ``port + 1 + port_add_step``입니다(기본 단계에서는 ``port+2``). 전진 단계와 "
+"폴백 스캔은 공유 대출 테이블에 이미 있는 포트를 건너뜁니다. 커서가 ``max_port``를 넘게 되면 폴백 스캔은 "
+"``port+1``에서 ``max_port``까지 ``port_add_step`` 간격으로 위쪽으로 스캔하며(``max_port`` "
+"포함), 첫 번째 빈 후보를 반환합니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -257,34 +262,39 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "추가 할당은 다음과 같이 작동합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:149
+#: 5129b2f592414db8968be5cb4b0fbc03
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"The first port that is not already in the shared loan table is returned. If "
+"none is found, additive allocation fails."
 msgstr ""
-"다음 추가 단계가 최대 허용 값을 초과하는 경우 할당자는 추가 방향으로 나머지 모든 포트를 검색합니다(``port+1``에서 "
-"시작하여 ``port_add_step`` 단위로 단계적으로 최대 ``max_port``까지). 아직 전역 할당 목록에 없는 첫 번째"
-" 포트가 반환됩니다. 아무 것도 발견되지 않으면 추가 할당이 실패합니다."
+"다음 상향 단계가 최대 허용 값을 초과하면 할당자는 상향 방향의 나머지 모든 포트(``port+1``에서 시작하여 "
+"``port_add_step``씩, ``max_port``까지 포함)를 스캔합니다. 공유 대출 테이블에 아직 없는 첫 번째 포트를 "
+"반환합니다. 찾을 수 없으면 상향 할당이 실패합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:158
+#: 1017aa4005e046e8b68c4e97234fc9df
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table, it is skipped and the "
+"full-range scan above runs; otherwise the candidate is added to the table "
+"and returned."
 msgstr ""
-"그렇지 않으면 추가 포인터가 ``port_add_step``에 의해 전진되고 새 포트가 전역 할당 목록에 추가되고 해당 포트가 "
-"반환됩니다."
+"그렇지 않으면 상향 포인터가 ``port_add_step``만큼 전진합니다. 새 후보가 이미 공유 대출 테이블에 있으면 이를 건너뛰고 "
+"위의 전체 범위 스캔을 실행합니다. 그렇지 않으면 후보를 테이블에 추가하고 반환합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:164
+#: 6534294fc4fc4969af094e7175dd029e
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "빼기 할당은 대칭적으로 작동하며 ``port``에서 ``min_port``까지(포함하지 않음) 아래로 스캔합니다."
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
+"main ``port`` is reserved and is not a candidate."
+msgstr ""
+"하향 할당은 대칭적으로 동작하며, ``port - port_add_step``에서 ``min_port``까지 아래쪽으로 스캔하고(포함), "
+"대출된 포트를 건너뜁니다. 기본 ``port``는 예약되어 있으며 후보가 아닙니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -296,28 +306,41 @@ msgstr "수동 모드의 pfree() 동작"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "``pfree(port)``를 통해 포트가 해제되는 경우:"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "포트가 전역 할당 목록(있는 경우)에서 제거됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "추가 포인터는 ``port_add_step``에 의해 **감소**됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "빼기 포인터는 ``port_add_step``만큼 **증가**됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "이러한 포인터 조정은 원래 포트에 할당된 방향에 관계없이 발생합니다. 이렇게 하면 해제된 포트를 향후 할당에 재사용할 수 있습니다."
+"The number is removed from the shared loan table."
+msgstr ""
+"해당 번호가 공유 대출 테이블에서 제거됩니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"대출한 방향의 커서만 조정되며 다른 방향의 커서는 움직이지 않습니다. 반환된 번호는 같은 방향에서 다시 대출될 수 있습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"대기 중인 호출자에게 알립니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"기본 수신 포트, ``0``, 범위를 벗어난 번호, 대출되지 않은 번호, 또는 반환되었지만 다시 대출되지 않은 번호를 반환해도 "
+"무시됩니다. 대출 테이블, 두 커서, 등록은 변경되지 않습니다. 반환된 번호는 다시 대출될 수 있으므로, 그 후 예전 번호로 "
+"``pfree``를 호출하면 새 대출을 해제할 수 있으며 이는 호출자의 오용입니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -528,28 +551,34 @@ msgstr "공개 API 정의"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### 서버측 포트 할당 API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
 msgstr ""
-"사용 가능한 포트 번호를 반환합니다. 자동 모드에서는 '0'을 반환합니다. 수동 모드에서는 구성된 범위에서 구체적인 포트를 반환하고"
-" 포트를 사용할 수 있을 때까지 무기한 재시도합니다."
+"``palloc()``은 사용 가능한 포트 번호를 반환합니다. 자동 모드에서는 ``0``을 반환합니다. 수동 모드에서는 구성된 범위에서 "
+"구체적인 포트를 반환하며 기본 수신 포트나 이 서버가 이미 대출한 포트는 절대 반환하지 않습니다. 모든 후보가 대출된 동안에는 유효한 "
+"반환을 기다리며 0.1초 후에 다시 확인합니다. 고정된 대출 시간 제한은 없습니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
 msgstr ""
-"이전에 ``palloc()``에 의해 획득된 포트를 해제합니다. 자동 모드에서는 아무 작업도 수행되지 않습니다. 수동 모드에서는 "
-"내부 할당 목록에서 포트를 제거하고 할당 포인터를 조정합니다."
+"``pfree(port)``는 이전에 ``palloc()``으로 얻은 포트를 해제합니다. 자동 모드에서는 아무 작업도 하지 않습니다. "
+"수동 모드에서는 유효한 반환이 대출 하나를 제거하고 해당 방향의 커서만 조정합니다. 기본 포트, ``0``, 범위를 벗어난 번호, "
+"대출되지 않은 번호 또는 반환된 번호를 반환해도 무시됩니다. 같은 서버에서 실제 대출마다 한 번씩 반환해야 합니다. 번호가 다시 대출된 "
+"후 예전 번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -700,6 +729,62 @@ msgstr ""
 "뒤 기록할 범위를 다시 검사합니다. 잘못된 설정은 초기화 중 ``ValueError``를 발생시킵니다. 범위는 잘리지 않고 자동 모드로 "
 "전환되지 않으며, 새 등록을 쓰거나 잠금 파일을 남기지 않습니다. 기존의 유효한 등록은 다시 쓰이지 않습니다. 자동 모드는 이 검사의 "
 "대상이 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**하향 할당** – ``port``에서 시작하여 매번 ``port_add_step``만큼 아래로 이동합니다(처음 반환되는 포트: "
+"``port - port_add_step``). 폴백 스캔은 ``port - port_add_step``에서 시작하여 "
+"``min_port``까지 아래쪽으로 스캔하며(포함), 대출된 포트를 건너뜁니다. 기본 ``port`` 자체는 절대 대출되지 않습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"서버에서는 두 방향이 하나의 대출 테이블과 하나의 조건을 공유합니다. 한 방향의 할당과 다른 방향의 반환 또는 할당은 같은 대출 정보를 "
+"보게 되며, 유효한 반환은 대기 중인 호출자를 깨웁니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:129
+#: 918ebb94f27d4c17b2ff534c96695773
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation returns a port, that port is returned "
+"immediately. Otherwise, it tries subtractive allocation. If subtractive "
+"allocation also fails (meaning no ports are available in either direction), "
+"the server waits on its instance condition and retries after 0.1 seconds; a "
+"valid return notifies the waiting callers. Only the exhausted round pays "
+"that wait; a successful ``palloc()`` returns straight away. On a client with "
+"a registered range, returning a port wakes waiting callers; external holders "
+"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
+"retry interval, not a timeout for the borrow."
+msgstr ""
+"수동 모드에서 ``palloc()``이 호출되면 먼저 상향 할당을 시도합니다. 상향 할당이 포트를 반환하면 그 포트를 즉시 반환합니다. "
+"그렇지 않으면 하향 할당을 시도합니다. 하향 할당도 실패하면(두 방향 모두 사용 가능한 포트가 없다는 의미) 서버는 인스턴스 조건에서 "
+"대기하고 0.1초 후에 재시도합니다. 유효한 반환은 대기 중인 호출자에게 알립니다. 이 대기는 고갈된 라운드에서만 발생하며, 성공한 "
+"``palloc()``은 바로 반환됩니다. 범위가 등록된 클라이언트에서는 포트 반환이 대기 중인 호출자를 깨웁니다. 외부 보유자는 "
+"클라이언트에 신호를 보내지 않으므로 클라이언트도 0.1초 후에 다시 확인합니다. 이는 재시도 간격이며 대출 시간 제한이 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"클라이언트는 로컬 기준 주소에 대해 동일한 시작 커서, 후보 순서, 단계 크기 및 경계를 포함하는 폴백 스캔을 사용합니다. 이미 대출된 "
+"포트와 로컬 주소에서 권한이 필요한 포트를 건너뛰고, 후보를 대출하기 전에 ``client_host``에서 ``bind()``를 "
+"시도합니다. 프로브는 닫히며, 호출자의 소켓을 위해 해당 포트를 예약하지는 않습니다."
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

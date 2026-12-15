@@ -181,17 +181,21 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "维护两个独立的分配“方向”："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**附加分配** – 游标从 ``port+1`` 开始，并在端口交出*之前*按 ``port_add_step`` 前进，因此首次实际返回的附加端口是 "
+"``port + 1 + port_add_step``（默认步长下为 ``port+2``）。前进和回扫都会跳过共享借用表中已有的端口。当游标将越过 "
+"``max_port`` 时，回扫从 ``port+1`` 向上以 ``port_add_step`` 为步长扫描到 "
+"``max_port``（含），并返回第一个空闲候选。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -245,29 +249,37 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "附加分配的工作原理如下："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:149
+#: 5129b2f592414db8968be5cb4b0fbc03
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
-msgstr "如果下一个附加步骤将超过最大允许值，分配器将扫描附加方向上的所有剩余端口（从“port+1”开始，按“port_add_step”步进，直到但不包括“max_port”）。返回尚未在全局分配列表中的第一个端口。如果没有找到，附加分配将失败。"
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"The first port that is not already in the shared loan table is returned. If "
+"none is found, additive allocation fails."
+msgstr ""
+"如果下一个附加步将超过最大允许值，分配器会扫描附加方向上的所有剩余端口（从 ``port+1`` 开始，按 ``port_add_step`` "
+"步进，直到 ``max_port``，含该值）。返回共享借用表中尚未出现的第一个端口。如果找不到，附加分配失败。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:158
+#: 1017aa4005e046e8b68c4e97234fc9df
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
-msgstr "否则，附加指针前进“port_add_step”，将新端口添加到全局分配列表中，并返回该端口。"
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table, it is skipped and the "
+"full-range scan above runs; otherwise the candidate is added to the table "
+"and returned."
+msgstr ""
+"否则，附加指针按 ``port_add_step`` 前进。如果新候选已经在共享借用表中，则跳过它并运行上面的全范围扫描；否则将该候选加入借用表并返回。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:164
+#: 6534294fc4fc4969af094e7175dd029e
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "减法分配对称地工作，从“port”向下扫描到（但不包括）“min_port”。"
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
+"main ``port`` is reserved and is not a candidate."
+msgstr ""
+"减法分配对称地工作，从 ``port - port_add_step`` 向下扫描到 ``min_port``（含），并跳过已借出的端口。主端口 "
+"``port`` 保留，不作为候选。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -279,28 +291,40 @@ msgstr "手动模式下的 pfree() 行为"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "当通过“pfree(port)”释放端口时："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "该端口将从全局分配列表（如果存在）中删除。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "附加指针通过“port_add_step”**递减**。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "减法指针通过“port_add_step”**增加**。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "无论最初分配端口的方向如何，都会发生这些指针调整。这允许在将来的分配中重用释放的端口。"
+"The number is removed from the shared loan table."
+msgstr ""
+"该号码从共享借用表中删除。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"只调整借出该号码的方向对应的游标；另一个方向的游标不移动。归还的号码可以再次在该方向借出。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"等待中的调用者会被通知。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"归还主监听端口、``0``、范围外的号码、未借出的号码，或已经归还且尚未再次借出的号码都会被忽略；借用表、两个游标和登记都不改变。归还的号码可以再次借出，因此之后用旧号码再次调用 "
+"``pfree`` 属于调用者误用，可能释放新的借用。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -505,24 +529,33 @@ msgstr "公共API定义"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### 服务器端端口分配 API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
-msgstr "返回可用的端口号。在自动模式下，返回``0``。在手动模式下，它从配置的范围返回一个具体端口，无限期地重试，直到端口可用。"
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
+msgstr ""
+"``palloc()`` 返回一个可用端口号。自动模式下返回 "
+"``0``。手动模式下返回配置范围内的具体端口，并且永远不会返回主监听端口或该服务器已经借出的端口。所有候选都借出时，它会等待有效归还，并在 0.1 "
+"秒后重新检查，没有固定的借用超时。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
-msgstr "释放先前通过 palloc() 获得的端口。在自动模式下，这不会执行任何操作。在手动模式下，它将端口从内部分配列表中删除并调整分配指针。"
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
+msgstr ""
+"``pfree(port)`` 释放先前通过 ``palloc()`` "
+"获得的端口。自动模式下不执行任何操作。手动模式下，有效归还删除一笔借用，并只调整该方向的游标。归还主端口、``0``、范围外的号码、未借出的号码或已经归还的号码都会被忽略。在同一服务器上为每笔实际借用归还一次；号码再次借出后，用旧号码再次调用 "
+"``pfree`` 会释放新的借用。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -667,6 +700,60 @@ msgstr ""
 "``port_add_step`` 必须为正数。从 ``min_port`` 到 ``max_port`` 的完整区间必须保持在 "
 "``1..65535`` 内，两个端点均可取。服务器会检查配置的范围，并在为避开已有登记而移动基准后再次检查将要登记的范围。非法配置会在初始化时引发 "
 "``ValueError``：范围不会被截断，服务器不会退回自动模式，也不会写入新登记或留下锁文件。已有的有效登记不会被改写。自动模式不受这些检查约束。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**减法分配** – 从 ``port`` 开始，每次向下移动 ``port_add_step``（首次返回的端口：``port - "
+"port_add_step``）。其回扫从 ``port - port_add_step`` 开始向下扫描到 "
+"``min_port``（含），跳过已借出的端口。主端口 ``port`` 本身永远不出借。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"在服务器上，两个方向共享一个借用表和一个条件变量。一个方向的分配与另一个方向的归还或分配因此看到同一组借用，有效归还还会唤醒等待的调用者。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:129
+#: 918ebb94f27d4c17b2ff534c96695773
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation returns a port, that port is returned "
+"immediately. Otherwise, it tries subtractive allocation. If subtractive "
+"allocation also fails (meaning no ports are available in either direction), "
+"the server waits on its instance condition and retries after 0.1 seconds; a "
+"valid return notifies the waiting callers. Only the exhausted round pays "
+"that wait; a successful ``palloc()`` returns straight away. On a client with "
+"a registered range, returning a port wakes waiting callers; external holders "
+"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
+"retry interval, not a timeout for the borrow."
+msgstr ""
+"手动模式下调用 ``palloc()`` "
+"时，首先尝试附加分配。如果附加分配返回端口，就立即返回该端口。否则尝试减法分配。如果减法分配也失败（两个方向都没有可用端口），服务器在其实例条件变量上等待，0.1 "
+"秒后重试；有效归还会通知等待的调用者。只有耗尽后的轮次才承担该等待；成功的 ``palloc()`` "
+"会立即返回。在已登记范围的客户端上，归还端口会唤醒等待的调用者；外部持有者不会通知客户端，因此客户端也会在 0.1 "
+"秒后重新检查。这是重试间隔，不是借用超时。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"客户端使用相同的起始游标、候选顺序、步长以及包含边界的回扫（相对于其本地基址）。它会跳过已借出的端口和在本地地址上属于特权端口的端口，并在借出候选之前尝试在 "
+"``client_host`` 上执行 ``bind()``。探测套接字会关闭；它不会为调用者的套接字保留该端口。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

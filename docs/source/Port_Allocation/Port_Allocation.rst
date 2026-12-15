@@ -104,22 +104,22 @@ Two independent allocation “directions” are maintained. On the server:
   and is advanced by ``port_add_step`` *before* the port is
   handed out, so the first additive port actually returned
   is ``port + 1 + port_add_step`` (``port+2`` with the
-  default step). When the cursor would pass ``max_port``,
-  a fallback scan walks ``port+1`` upward by
-  ``port_add_step`` (up to but not including ``max_port``)
-  and returns the first port that is not in the global
-  allocated list.
+  default step). Forward steps and the fallback scan skip
+  ports already in the shared loan table. When the cursor
+  would pass ``max_port``, the fallback scan walks
+  ``port+1`` upward to ``max_port`` inclusive, stepping by
+  ``port_add_step``, and returns the first free candidate.
 - **Subtractive allocation** – starts from ``port`` and
   moves downward by
   ``port_add_step`` each time (first returned port:
-  ``port - port_add_step``). Its fallback scan starts at ``port`` itself
-  and stops before ``min_port``.
+  ``port - port_add_step``). Its fallback scan starts at
+  ``port - port_add_step`` and walks down to ``min_port``
+  inclusive, skipping lent ports. The main ``port`` itself
+  is never lent.
 
-On the server the two directions use separate locks and separate current
-position pointers,
-allowing two concurrent allocations to proceed in opposite
-directions without
-colliding, thereby reducing contention.
+On the server, both directions share one loan table and one condition.
+An allocation in one direction and a return or allocation in the other
+therefore see the same loans, and a valid return wakes waiting callers.
 
 .. _palloc-behaviour:
 
@@ -133,8 +133,9 @@ returned immediately. Otherwise, it tries subtractive
 allocation. If
 subtractive allocation also
 fails (meaning no ports are available in either direction),
-the server waits 0.1 seconds for a port to come back and
-retries. Only the exhausted round pays that wait; a
+the server waits on its instance condition and retries after
+0.1 seconds; a valid return notifies the waiting callers.
+Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
 On a client with a registered range, returning a port wakes waiting callers;
 external holders do not signal the client, so it also rechecks after 0.1 seconds.
@@ -149,24 +150,25 @@ On the server, additive allocation works as follows:
   allowed value, the
   allocator scans all remaining ports in the additive
   direction (starting from
-  ``port+1``, stepping by ``port_add_step``, up to but
-  not including
-  ``max_port``). The first port that is not already in
-  the global allocated list
+  ``port+1``, stepping by ``port_add_step``, through
+  ``max_port`` inclusive). The first port that is not already in
+  the shared loan table
   is returned. If none is found, additive allocation
   fails.
 - Otherwise, the additive pointer is advanced by
-  ``port_add_step``, the new port
-  is added to the global allocated list, and the port is
-  returned.
+  ``port_add_step``. If the new candidate is already in
+  the shared loan table, it is skipped and the full-range
+  scan above runs; otherwise the candidate is added to the
+  table and returned.
 
 Subtractive allocation works symmetrically, scanning
-downward from ``port`` to
-(but not including) ``min_port``.
+downward from ``port - port_add_step`` through ``min_port``
+inclusive and skipping lent ports. The main ``port`` is
+reserved and is not a candidate.
 
-The client uses the same starting cursors and step size relative to its local
-base, but its fallback scans include ``max_port`` and ``min_port``. It skips
-ports already lent and ports privileged on the local address, and tries a
+The client uses the same starting cursors, candidate order, step size and
+inclusive boundary fallback relative to its local base. It skips ports
+already lent and ports privileged on the local address, and tries a
 ``bind()`` on ``client_host`` before lending a candidate. The probe closes;
 it does not reserve the port for the caller's socket.
 
@@ -187,17 +189,18 @@ pfree() Behaviour in Manual Mode
 
 On the server, when a port is released via ``pfree(port)``:
 
-- The port is removed from the global allocated list (if
-  present).
-- The additive pointer is **decremented** by
-  ``port_add_step``.
-- The subtractive pointer is **incremented** by
-  ``port_add_step``.
+- The number is removed from the shared loan table.
+- Only the cursor for the direction that lent it is adjusted;
+  the other direction's cursor does not move. The returned
+  number can be borrowed again in that direction.
+- Waiting callers are notified.
 
-These pointer adjustments occur regardless of which
-direction originally
-allocated the port. This allows freed ports to be reused
-in future allocations.
+Returning the main listening port, ``0``, a number outside the
+range, a number that is not lent, or a number already returned
+and not lent again is ignored; the loan table, both cursors and
+the registration do not change. A returned number can be lent
+again, so a second ``pfree`` with the old number after that is
+caller misuse and can release the new loan.
 
 On the client, returning an active loan adjusts only the cursor for that
 direction. A port from a retired session goes back to its original registration,
@@ -354,14 +357,20 @@ Public API Definitions
 
 ``palloc()`` returns an available port number. In automatic
 mode it returns ``0``. In manual mode it returns a concrete
-port from the configured range and waits 0.1 seconds per
-retry while the range is exhausted.
+port from the configured range and never returns the main
+listening port or a port already lent by this server. While
+every candidate is lent it waits for a valid return, rechecking
+after 0.1 seconds, with no fixed borrow timeout.
 
 ``pfree(port)`` releases a port previously obtained by
 ``palloc()``.
-In automatic mode it does nothing. In manual mode it
-removes the port from the internal allocated list and
-adjusts the allocation pointers.
+In automatic mode it does nothing. In manual mode a valid
+return removes one loan and adjusts only the cursor for its
+direction. Returning the main port, ``0``, an out-of-range
+number, an unborrowed number or a number already returned is
+ignored. Return each concrete loan once on the same server;
+after the number is lent again, a second ``pfree`` with the
+old number would release the new loan.
 
 The former additive ``file_palloc`` / ``file_pfree`` and subtractive
 ``spy_palloc`` / ``spy_pfree`` helpers are no longer public. Use ``palloc()``

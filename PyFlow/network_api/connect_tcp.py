@@ -3926,6 +3926,10 @@ class TCP_Server_Base:  # TCP server class
     def palloc(self):
         """Allocate a transfer port, waiting until one is free.
 
+        In manual mode, the main listening port and ports already lent by
+        this instance are never returned. When every candidate is lent,
+        the call waits for a valid return.
+
         Returns:
             int: Allocated port, or 0 when allocation is disabled
                 (``is_hand_alloc_port`` False).
@@ -3945,6 +3949,13 @@ class TCP_Server_Base:  # TCP server class
 
     def pfree(self, port):
         """Release a port obtained from `palloc`.
+
+        In manual mode a valid return removes one loan and adjusts only the
+        cursor for its direction. Zero, the main port, out-of-range,
+        unborrowed and already-returned ports are ignored. Return each
+        concrete loan once on the same server; after the number is lent
+        again, a second ``pfree`` with the old number would release the new
+        loan.
 
         Args:
             port (int): Port to release.

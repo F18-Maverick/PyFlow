@@ -1959,17 +1959,24 @@ msgstr ""
 "не нужно беспокоиться о режиме выделения портов, поскольку детектор "
 "режима выделения уже реализован в этом методе."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:997
-#: dee22bb387e140e9ae43d6ebc9afbd58
-#, fuzzy
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
+#: 4a06c6aa39a742969502d8b1270b4ac5
 msgid ""
-"The `pfree` method allows you to free a port. Like the `palloc` method, "
-"you don't need to worry about the port allocation mode when using this "
-"method."
+"The `pfree` method allows you to free a port. Like the `palloc` method, you "
+"don't need to worry about the port allocation mode when using this method. "
+"In manual mode a valid return removes one loan and adjusts only the cursor "
+"for its direction. Returning the main port, ``0``, an out-of-range number, "
+"an unborrowed number or a number already returned is ignored. Return each "
+"concrete loan once; after the number is lent again, a second ``pfree`` with "
+"the old number would release the new loan."
 msgstr ""
-"Метод `pfree` позволяет вам освободить порт, так же, как и метод "
-"`palloc`, вам не нужно заботиться о режиме выделения портов при "
-"использовании этого метода."
+"Метод `pfree` позволяет освободить порт. Как и в методе `palloc`, при его "
+"использовании не нужно заботиться о режиме выделения портов. В ручном режиме "
+"действительный возврат удаляет один заём и корректирует только курсор "
+"соответствующего направления. Возврат основного порта, ``0``, номера вне "
+"диапазона, невыданного номера или уже возвращённого номера игнорируется. "
+"Возвращайте каждый конкретный заём один раз; после повторной выдачи номера "
+"второй ``pfree`` со старым номером освободит новый заём."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2308,6 +2315,33 @@ msgstr ""
 "изменяет существующие действительные регистрации. Диапазон не усекается, и "
 "сервер не переходит в автоматический режим. Автоматический режим не подлежит "
 "этим проверкам."
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
+#: b813cb7574bd4a27b94268a9879cb7ee
+msgid ""
+"The `palloc` method allows you to get a port. When using this function, you "
+"don't need to worry about the port allocation mode, because an allocation "
+"mode detector is already implemented in this method. In manual mode it never "
+"returns the main listening port or a port already lent by this server, and "
+"it waits for a valid return while every candidate is lent. The former "
+"``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
+"(subtractive) methods are no longer public; use ``palloc()`` and "
+"``pfree(port)`` instead. The server itself reserves and releases its range "
+"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
+"call the old ``alloc_port``/``free_port`` or "
+"``hand_alloc_port``/``hand_free_port`` helpers."
+msgstr ""
+"Метод `palloc` позволяет получить порт. При использовании этого метода не "
+"нужно заботиться о режиме выделения портов, поскольку определение режима уже "
+"реализовано в методе. В ручном режиме он никогда не возвращает основной порт "
+"прослушивания или порт, уже выданный этим сервером, и ждёт действительного "
+"возврата, пока все кандидаты выданы. Прежние методы "
+"``file_palloc``/``file_pfree`` (аддитивные) и ``spy_palloc``/``spy_pfree`` "
+"(вычитающие) больше не публичны; используйте ``palloc()`` и ``pfree(port)``. "
+"Сервер сам резервирует и освобождает свой диапазон в постоянном журнале при "
+"запуске и остановке (в автоматическом режиме ничего не делает). Не вызывайте "
+"старые вспомогательные методы ``alloc_port``/``free_port`` или "
+"``hand_alloc_port``/``hand_free_port``."
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

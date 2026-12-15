@@ -1668,14 +1668,20 @@ msgid ""
 "persistent log (no-ops in automatic mode)."
 msgstr "`palloc` 方法允许您获取端口。使用此函数时，您无需担心端口分配模式，因为此方法中已经实现了分配模式检测器。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:997
-#: dee22bb387e140e9ae43d6ebc9afbd58
-#, fuzzy
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
+#: 4a06c6aa39a742969502d8b1270b4ac5
 msgid ""
-"The `pfree` method allows you to free a port. Like the `palloc` method, "
-"you don't need to worry about the port allocation mode when using this "
-"method."
-msgstr "`pfree` 方法允许您释放一个端口，与 `palloc` 方法相同，使用该方法时不需要关心端口分配模式。"
+"The `pfree` method allows you to free a port. Like the `palloc` method, you "
+"don't need to worry about the port allocation mode when using this method. "
+"In manual mode a valid return removes one loan and adjusts only the cursor "
+"for its direction. Returning the main port, ``0``, an out-of-range number, "
+"an unborrowed number or a number already returned is ignored. Return each "
+"concrete loan once; after the number is lent again, a second ``pfree`` with "
+"the old number would release the new loan."
+msgstr ""
+"`pfree` 方法用于释放端口。与 `palloc` "
+"方法一样，使用时无需关心端口分配模式。手动模式下，有效归还删除一笔借用，并只调整该方向的游标。归还主端口、``0``、范围外的号码、未借出的号码或已经归还的号码都会被忽略。为每笔实际借用归还一次；号码再次借出后，用旧号码再次调用 "
+"``pfree`` 会释放新的借用。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -1996,6 +2002,28 @@ msgstr ""
 "port_range_num, port + 1 + port_add_step * port_range_num]`` 必须保持在 "
 "``1..65535`` 内，包括服务器为避开已有登记而移动基准之后；两个端点均可取。非法的手动配置会在写入新范围之前引发 "
 "``ValueError``，不会留下锁文件，也不会修改已有的有效登记。范围不会被截断，服务器不会退回自动模式。自动模式不受这些检查约束。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
+#: b813cb7574bd4a27b94268a9879cb7ee
+msgid ""
+"The `palloc` method allows you to get a port. When using this function, you "
+"don't need to worry about the port allocation mode, because an allocation "
+"mode detector is already implemented in this method. In manual mode it never "
+"returns the main listening port or a port already lent by this server, and "
+"it waits for a valid return while every candidate is lent. The former "
+"``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
+"(subtractive) methods are no longer public; use ``palloc()`` and "
+"``pfree(port)`` instead. The server itself reserves and releases its range "
+"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
+"call the old ``alloc_port``/``free_port`` or "
+"``hand_alloc_port``/``hand_free_port`` helpers."
+msgstr ""
+"`palloc` "
+"方法用于获取端口。使用时无需关心端口分配模式，因为该方法已内置模式检测。手动模式下，它永远不会返回主监听端口或该服务器已经借出的端口，并且在所有候选都借出时等待有效归还。原先的 "
+"``file_palloc``/``file_pfree``（附加）和 "
+"``spy_palloc``/``spy_pfree``（减法）方法不再公开；请改用 ``palloc()`` 和 "
+"``pfree(port)``。服务器在启动和停止时自行在持久化日志中登记和释放范围（自动模式下为空操作）。不要调用旧的 "
+"``alloc_port``/``free_port`` 或 ``hand_alloc_port``/``hand_free_port`` 辅助方法。"
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

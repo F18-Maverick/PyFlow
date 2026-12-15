@@ -1158,7 +1158,10 @@ There are some relevant methods that can be used:
 The `palloc` method allows you to get a port. When
 using this function, you don't need to worry about
 the port allocation mode, because an allocation mode
-detector is already implemented in this method.
+detector is already implemented in this method. In
+manual mode it never returns the main listening port
+or a port already lent by this server, and it waits for
+a valid return while every candidate is lent.
 The former ``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree``
 (subtractive) methods are no longer public; use ``palloc()`` and ``pfree(port)``
 instead. The server itself reserves and releases its range in the persistent
@@ -1167,7 +1170,13 @@ log at setup and stop (no-ops in automatic mode). Do not call the old
 
 The `pfree` method allows you to free a port. Like the
 `palloc` method, you don't need to worry about the
-port allocation mode when using this method.
+port allocation mode when using this method. In manual
+mode a valid return removes one loan and adjusts only the
+cursor for its direction. Returning the main port, ``0``,
+an out-of-range number, an unborrowed number or a number
+already returned is ignored. Return each concrete loan once;
+after the number is lent again, a second ``pfree`` with the
+old number would release the new loan.
 
 And there are the main functions for you to call, 
 and for more information about the port allocation 
