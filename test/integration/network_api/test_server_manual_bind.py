@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import background_call, free_port
+from helpers import background_call, free_port, server_ready
 
 from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Server_Base
@@ -703,3 +703,120 @@ def test_temporary_client_stop_during_connect_rejects_delivery(make_server, monk
     assert created
     assert all(sock.fileno() == -1 for sock in created)
     assert not Path(server.port_temp_info_path).exists()
+
+
+def test_all_privileged_range_moves_above_local_floor(make_server, monkeypatch):
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: 1024)
+    server = make_server(800, max_clients=1, port_range_num=2)
+    _assert_registration(server, 1021, 1019, 1024)
+    assert [row["port"] for row in _rows(server)] == [1021]
+
+
+def test_relocated_range_moves_past_occupied_compliant_segment(make_server, monkeypatch):
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: 1024)
+    first = make_server(1021, max_clients=1, port_range_num=2)
+    _assert_registration(first, 1021, 1019, 1024)
+    second = make_server(800, max_clients=1, port_range_num=2)
+    _assert_registration(second, 1027, 1025, 1030)
+    assert [row["port"] for row in _rows(second)] == [1021, 1027]
+
+
+def test_waiting_registration_releases_lock_until_a_range_is_returned(
+    isolated_tcp_files, monkeypatch
+):
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: 1024)
+    blocking = TCP_Server_Base(
+        host="127.0.0.1",
+        port=33276,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=32258,
+        is_extend_command=True,
+        is_print_log=False,
+        is_hand_alloc_port=True,
+    )
+    record = Path(blocking.port_temp_info_path)
+    lock_file = Path(blocking.server_port_lock_file)
+    failed = threading.Event()
+    sleep_reached = threading.Event()
+    allow_sleep = threading.Event()
+    waiter_state = {}
+    original_alloc = TCP_Server_Base._hand_alloc_port
+
+    def observed_alloc(server, *args):
+        result = original_alloc(server, *args)
+        if not result and server.port == 800:
+            failed.set()
+        return result
+
+    monkeypatch.setattr(TCP_Server_Base, "_hand_alloc_port", observed_alloc)
+
+    def construct():
+        waiter_state["thread"] = threading.current_thread()
+        return TCP_Server_Base(
+            host="127.0.0.1",
+            port=800,
+            max_clients=1,
+            port_add_step=1,
+            port_range_num=2,
+            is_extend_command=True,
+            is_print_log=False,
+            is_hand_alloc_port=True,
+        )
+
+    real_sleep = time.sleep
+
+    def controlled_sleep(seconds):
+        if waiter_state.get("thread") is threading.current_thread():
+            sleep_reached.set()
+            if not allow_sleep.wait(4.0):
+                raise AssertionError("waiting registration was not released")
+            return
+        real_sleep(seconds)
+
+    monkeypatch.setattr(connect_tcp_module.time, "sleep", controlled_sleep)
+    pending = background_call(construct)
+    waiting = None
+    try:
+        assert failed.wait(2.0)
+        assert sleep_reached.wait(2.0)
+        assert not pending.done()
+        assert not lock_file.exists()
+        rows = ast.literal_eval(record.read_text(encoding="utf-8"))
+        assert [row["port"] for row in rows] == [33276]
+        blocking.stop()
+        allow_sleep.set()
+        waiting = pending.result(timeout=5.0)
+        _assert_registration(waiting, 1021, 1019, 1024)
+        assert len(_rows(waiting)) == 1
+    finally:
+        if waiting is not None:
+            waiting.stop()
+        blocking.stop()
+        allow_sleep.set()
+
+
+def test_relocated_range_starts_listening_on_final_loopback_port(make_server, monkeypatch):
+    desired = free_port()
+    while not 200 <= desired <= 65532:
+        desired = free_port()
+    monkeypatch.setattr(
+        connect_tcp_module, "_first_unprivileged_port", lambda host: desired + 3
+    )
+    server = make_server(
+        desired - 100,
+        max_clients=1,
+        port_range_num=2,
+        is_enable_encrypto=False,
+    )
+    _assert_registration(server, desired, desired - 2, desired + 3)
+    thread = threading.Thread(target=server.start_TCP_Server, daemon=True)
+    thread.start()
+    try:
+        assert server_ready(server)
+        with socket.create_connection((server.host, server.port), timeout=2.0):
+            pass
+    finally:
+        server.stop()
+        thread.join(timeout=5.0)
+    assert not thread.is_alive()
