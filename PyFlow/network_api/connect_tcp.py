@@ -5340,7 +5340,14 @@ class TCP_Server_Base:  # TCP server class
                     self._log("crypto: transfer port waiting timeout, public key push failed")
                     return False
                 _, _, file_server_port, _stamp = result
-                file_transfer_client_port = self.palloc()
+                try:
+                    file_transfer_client_port = self.palloc()
+                except PermissionError:
+                    self._log("crypto: no permitted local port for public key push")
+                    return False
+                if file_transfer_client_port is None:
+                    self._log("crypto: no local port for public key push")
+                    return False
                 try:
                     self.file_transfer_mode(  # public-key bytes always travel plaintext
                         self.crypto.pub_path,
@@ -6223,18 +6230,27 @@ class TCP_Server_Base:  # TCP server class
             new_save_path (str): Value used by the operation.
             file_name (str): Value used by the operation.
         """
-        file_transfer_server_port = self.palloc()
-        self.file_transfer_mode_recv(
-            self.host,
-            file_transfer_server_port,
-            client_socket,
-            client_id,
-            new_save_path,
-            file_name,
-            command,
-            peer=_peer_from_text(client_id),  # the sender a resume is asked to continue from
-        )
-        self.pfree(file_transfer_server_port)
+        try:
+            file_transfer_server_port = self.palloc()
+        except PermissionError:
+            self._log("file transfer receive stopped: no permitted local port")
+            return
+        if file_transfer_server_port is None:
+            self._log("file transfer receive cancelled: no local port")
+            return
+        try:
+            self.file_transfer_mode_recv(
+                self.host,
+                file_transfer_server_port,
+                client_socket,
+                client_id,
+                new_save_path,
+                file_name,
+                command,
+                peer=_peer_from_text(client_id),  # the sender a resume is asked to continue from
+            )
+        finally:
+            self.pfree(file_transfer_server_port)
 
     def file_transfer_mode_recv(
         self,
@@ -6896,7 +6912,14 @@ class TCP_Server_Base:  # TCP server class
                     self._log("ErrorWhileReceiveFileServerPort: transfer port waiting timeout, file sending failed")
                     return False
                 _, _, file_server_port, stamp = result
-                file_transfer_client_port = self.palloc()
+                try:
+                    file_transfer_client_port = self.palloc()
+                except PermissionError:
+                    self._log("file sending stopped: no permitted local port")
+                    return False
+                if file_transfer_client_port is None:
+                    self._log("file sending cancelled: no local port")
+                    return False
                 try:
                     self.file_transfer_mode(
                         filename, client_address, file_server_port, file_transfer_client_port,
@@ -7253,7 +7276,14 @@ class TCP_Server_Base:  # TCP server class
                     self._log(f"resume: {peer_addr} did not announce a transfer port for {fid}")
                     return
                 _, _, port, stamp = result
-                client_port = self.palloc()
+                try:
+                    client_port = self.palloc()
+                except PermissionError:
+                    self._log(f"resume: {peer_addr} has no permitted local port")
+                    return
+                if client_port is None:
+                    self._log(f"resume: {peer_addr} cancelled without a local port")
+                    return
                 try:
                     self.file_transfer_mode(
                         entry[3], peer_addr[0], port, client_port,
@@ -7856,7 +7886,16 @@ class TCP_Server_Base:  # TCP server class
             if not own(forwarder_sock, up_sock):
                 return
             up_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            allocated_sport = self.palloc()
+            try:
+                allocated_sport = self.palloc()
+            except PermissionError:
+                self._log(f"forward: relay {fid} stopped: no permitted local port")
+                fail("relay stopped: no local port permission")
+                return
+            if allocated_sport is None:
+                self._log(f"forward: relay {fid} cancelled without a local port")
+                fail("relay cancelled: no local port")
+                return
             sport = _bind_local_port_with_fallback(
                 up_sock,
                 (self.host, allocated_sport),
