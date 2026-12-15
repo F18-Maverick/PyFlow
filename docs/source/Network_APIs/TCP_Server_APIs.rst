@@ -1191,6 +1191,18 @@ log; a range with outstanding manual loans remains registered after `stop()`
 until the last loan is returned (automatic mode is a no-op). Do not call the old
 ``alloc_port``/``free_port`` or ``hand_alloc_port``/``hand_free_port`` helpers.
 
+On the server, a manual borrow also skips candidates that are privileged or
+occupied on the local address and trial-binds a candidate before recording it.
+The loan condition is released during the probe, and stop, the current
+privilege floor and the number's availability are checked again before
+accounting. If every nonprivileged candidate is lent or occupied, the call
+waits in the same range. If the running range has no unprivileged data
+candidate left, new and waiting borrows raise ``PermissionError`` without
+stopping the server, dropping existing loans or closing control connections;
+a later borrow rechecks the floor, so restoring it needs no restart or
+reconnect. Bare ``palloc()`` returns only the number; the probe is not a
+reservation, and the caller still binds it and returns it.
+
 The `pfree` method allows you to free a port. Like the
 `palloc` method, you don't need to worry about the
 port allocation mode when using this method. In manual

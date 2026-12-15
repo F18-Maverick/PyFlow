@@ -263,39 +263,43 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "追加的な割り当ては次のように機能します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:149
-#: 5129b2f592414db8968be5cb4b0fbc03
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
 "allocator scans all remaining ports in the additive direction (starting from "
 "``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
-"The first port that is not already in the shared loan table is returned. If "
-"none is found, additive allocation fails."
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
 msgstr ""
 "次の加算ステップが最大許容値を超える場合、アロケーターは加算方向の残りのすべてのポート（``port+1`` から ``port_add_step`` "
-"ずつ、``max_port`` まで、``max_port`` "
-"を含む）を走査します。共有貸出テーブルにまだない最初のポートを返します。見つからない場合、加算割り当ては失敗します。"
+"ずつ、``max_port`` "
+"までを含む）を走査します。共有貸出テーブルになく、ローカル特権下限を下回らない最初のポートを試しバインドの候補にします。見つからない場合、加算選択は失敗します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:158
-#: 1017aa4005e046e8b68c4e97234fc9df
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
 "Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
-"candidate is already in the shared loan table, it is skipped and the "
-"full-range scan above runs; otherwise the candidate is added to the table "
-"and returned."
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
 msgstr ""
-"それ以外の場合、加算ポインタは ``port_add_step`` "
-"だけ進みます。新しい候補がすでに共有貸出テーブルにある場合はそれをスキップし、上記の全範囲スキャンを実行します。そうでなければ、その候補をテーブルに追加して返します。"
+"そうでなければ、加算ポインターを ``port_add_step`` "
+"だけ進めます。新しい候補が共有貸出テーブルにすでにあるか、ローカル特権下限を下回る場合は、それをスキップして上記の全範囲スキャンを実行します。そうでなければ試しバインドの候補になります。貸出テーブルに追加されるのは、下記の試しバインドと再確認が成功した後だけです。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:164
-#: 6534294fc4fc4969af094e7175dd029e
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
 "Subtractive allocation works symmetrically, scanning downward from ``port - "
-"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
-"main ``port`` is reserved and is not a candidate."
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
 msgstr ""
 "減算割り当ては対称的に動作し、``port - port_add_step`` から ``min_port`` "
-"まで下方向に走査し（含む）、貸出済みポートをスキップします。メインの ``port`` は予約されており、候補ではありません。"
+"まで（含む）下向きに走査します。貸出済みポートとローカル特権下限を下回るポートをスキップします。メインの ``port`` "
+"は予約されており候補ではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -756,25 +760,26 @@ msgstr ""
 "サーバーでは、両方向が 1 つの貸出テーブルと 1 "
 "つのコンディションを共有します。ある方向の割り当てと、他の方向の返却または割り当ては同じ貸出情報を参照し、有効な返却は待機中の呼び出し元を起きます。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:129
-#: 918ebb94f27d4c17b2ff534c96695773
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
 msgid ""
 "When ``palloc()`` is called in manual mode, it first tries additive "
-"allocation. If additive allocation returns a port, that port is returned "
-"immediately. Otherwise, it tries subtractive allocation. If subtractive "
-"allocation also fails (meaning no ports are available in either direction), "
-"the server waits on its instance condition and retries after 0.1 seconds; a "
-"valid return notifies the waiting callers. Only the exhausted round pays "
-"that wait; a successful ``palloc()`` returns straight away. On a client with "
-"a registered range, returning a port wakes waiting callers; external holders "
-"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
-"retry interval, not a timeout for the borrow."
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
 msgstr ""
-"手動モードで ``palloc()`` "
-"が呼ばれると、まず加算割り当てを試します。加算割り当てがポートを返せば、そのポートをすぐに返します。そうでなければ減算割り当てを試します。減算割り当ても失敗した場合（両方向に利用可能なポートがない場合）、サーバーはインスタンスのコンディションで待機し、0.1 "
-"秒後に再試行します。有効な返却は待機中の呼び出し元に通知します。この待機を支払うのは枯渇したラウンドだけで、成功した ``palloc()`` "
-"はすぐに返ります。範囲が登録されたクライアントでは、ポートの返却が待機中の呼び出し元を起きます。外部の保持者はクライアントに通知しないため、クライアントも "
-"0.1 秒後に再確認します。これは再試行間隔であり、借出のタイムアウトではありません。"
+"``palloc()`` "
+"が手動モードで呼び出されると、まず加算割り当てを試します。加算割り当てが候補を選ぶと、サーバーは貸し出す前にその候補を試しバインドします。そうでなければ減算割り当てを試します。どちらの方向も貸し出せる候補がない場合（すべての非特権候補が貸出中または一時的に使用中）、サーバーはインスタンスの条件で待機し、0.1 "
+"秒後に再試行します。有効な返却は待機中の呼び出し元を起こします。待機のコストを払うのは候補を使い切った回だけです。成功した ``palloc()`` "
+"はすぐに返ります。登録済み範囲を持つクライアントでは、ポートの返却が待機中の呼び出し元を起こします。外部の保持者はクライアントに通知しないため、クライアントも "
+"0.1 秒後に再確認します。これは再試行間隔であり、借用のタイムアウトではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:169
 #: 32e1b52d021743cfa5970bd81440574f
@@ -866,6 +871,33 @@ msgid ""
 msgstr ""
 "手動サーバーの起動選択も、データ候補がすべて特権ポートである範囲をスキップし、完全で準拠した空き範囲がない場合は登録ロックを解放して待機します。待機中は行を追加せず、ディスク上の有効な登録も書き換えません。最終的に書き込む行は最終的な "
 "``self.port`` と範囲を使用します。不正な設定や範囲外の回避結果は待機ではなく引き続き ``ValueError`` を発生させます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"サーバーは借用条件を解放した状態で、選んだ候補を ``self.host`` "
+"上で試しバインドします。クライアントと同じ排他的なローカルバインド規則を使用し、アドレス再利用は行いません。バインド競合はこの呼び出しでその候補をスキップします。試しバインドの成功後、サーバーは条件を再取得し、借用を記録する前にインスタンスがまだ実行中であること、現在の特権下限、その番号がまだ貸し出されていないことを再確認します。その後、プローブソケットは閉じられます。すべての非特権候補が貸出中または使用中の場合、呼び出しは同じ登録済み範囲で待機します。一時的な使用のためメインポートを移動せず、そのために "
+"``PermissionError`` も発生させません。サーバーの実行中にすべてのデータ候補が特権ポートになった場合、借用は "
+"``PermissionError`` "
+"を発生させます。登録、既存の借用、メインリスナー、既存の接続はそのまま残ります。後続の借用は毎回下限を再確認するため、下限が復元されれば同じインスタンスは再起動や再接続なしで再び借用できます。``palloc()`` "
+"を直接呼び出す場合は番号だけを返し、実際のバインドと借用の返却は呼び出し元の責任のままです。プローブは予約ではありません。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

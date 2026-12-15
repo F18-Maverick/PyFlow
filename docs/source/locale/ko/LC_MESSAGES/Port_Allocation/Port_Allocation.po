@@ -262,39 +262,43 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "추가 할당은 다음과 같이 작동합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:149
-#: 5129b2f592414db8968be5cb4b0fbc03
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
 "allocator scans all remaining ports in the additive direction (starting from "
 "``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
-"The first port that is not already in the shared loan table is returned. If "
-"none is found, additive allocation fails."
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
 msgstr ""
-"다음 상향 단계가 최대 허용 값을 초과하면 할당자는 상향 방향의 나머지 모든 포트(``port+1``에서 시작하여 "
-"``port_add_step``씩, ``max_port``까지 포함)를 스캔합니다. 공유 대출 테이블에 아직 없는 첫 번째 포트를 "
-"반환합니다. 찾을 수 없으면 상향 할당이 실패합니다."
+"다음 상향 단계가 최대 허용 값을 초과하면 할당자는 상향 방향의 모든 남은 포트(``port+1``부터 "
+"``port_add_step``씩, ``max_port``까지 포함)를 검사합니다. 공유 대출 테이블에 없고 로컬 권한 하한 이상인 첫 "
+"번째 포트를 시험 바인딩 후보로 선택합니다. 찾지 못하면 추가 선택이 실패합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:158
-#: 1017aa4005e046e8b68c4e97234fc9df
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
 "Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
-"candidate is already in the shared loan table, it is skipped and the "
-"full-range scan above runs; otherwise the candidate is added to the table "
-"and returned."
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
 msgstr ""
-"그렇지 않으면 상향 포인터가 ``port_add_step``만큼 전진합니다. 새 후보가 이미 공유 대출 테이블에 있으면 이를 건너뛰고 "
-"위의 전체 범위 스캔을 실행합니다. 그렇지 않으면 후보를 테이블에 추가하고 반환합니다."
+"그렇지 않으면 상향 포인터가 ``port_add_step``만큼 전진합니다. 새 후보가 공유 대출 테이블에 있거나 로컬 권한 하한 "
+"미만이면 이를 건너뛰고 위의 전체 범위 검사를 실행합니다. 그렇지 않으면 시험 바인딩 후보가 됩니다. 아래의 시험 바인딩과 재확인이 모두 "
+"성공한 후에만 대출 테이블에 추가됩니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:164
-#: 6534294fc4fc4969af094e7175dd029e
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
 "Subtractive allocation works symmetrically, scanning downward from ``port - "
-"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
-"main ``port`` is reserved and is not a candidate."
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
 msgstr ""
-"하향 할당은 대칭적으로 동작하며, ``port - port_add_step``에서 ``min_port``까지 아래쪽으로 스캔하고(포함), "
-"대출된 포트를 건너뜁니다. 기본 ``port``는 예약되어 있으며 후보가 아닙니다."
+"하향 할당은 대칭적으로 동작하며 ``port - port_add_step``에서 ``min_port``까지(포함) 아래쪽으로 검사합니다. "
+"대출된 포트와 로컬 권한 하한 미만의 포트를 건너뜁니다. 기본 ``port``는 예약되어 있으며 후보가 아닙니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -753,25 +757,27 @@ msgstr ""
 "서버에서는 두 방향이 하나의 대출 테이블과 하나의 조건을 공유합니다. 한 방향의 할당과 다른 방향의 반환 또는 할당은 같은 대출 정보를 "
 "보게 되며, 유효한 반환은 대기 중인 호출자를 깨웁니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:129
-#: 918ebb94f27d4c17b2ff534c96695773
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
 msgid ""
 "When ``palloc()`` is called in manual mode, it first tries additive "
-"allocation. If additive allocation returns a port, that port is returned "
-"immediately. Otherwise, it tries subtractive allocation. If subtractive "
-"allocation also fails (meaning no ports are available in either direction), "
-"the server waits on its instance condition and retries after 0.1 seconds; a "
-"valid return notifies the waiting callers. Only the exhausted round pays "
-"that wait; a successful ``palloc()`` returns straight away. On a client with "
-"a registered range, returning a port wakes waiting callers; external holders "
-"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
-"retry interval, not a timeout for the borrow."
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
 msgstr ""
-"수동 모드에서 ``palloc()``이 호출되면 먼저 상향 할당을 시도합니다. 상향 할당이 포트를 반환하면 그 포트를 즉시 반환합니다. "
-"그렇지 않으면 하향 할당을 시도합니다. 하향 할당도 실패하면(두 방향 모두 사용 가능한 포트가 없다는 의미) 서버는 인스턴스 조건에서 "
-"대기하고 0.1초 후에 재시도합니다. 유효한 반환은 대기 중인 호출자에게 알립니다. 이 대기는 고갈된 라운드에서만 발생하며, 성공한 "
-"``palloc()``은 바로 반환됩니다. 범위가 등록된 클라이언트에서는 포트 반환이 대기 중인 호출자를 깨웁니다. 외부 보유자는 "
-"클라이언트에 신호를 보내지 않으므로 클라이언트도 0.1초 후에 다시 확인합니다. 이는 재시도 간격이며 대출 시간 제한이 아닙니다."
+"수동 모드에서 ``palloc()``이 호출되면 먼저 추가 할당을 시도합니다. 추가 할당이 후보를 선택하면 서버는 대출 전에 그 후보를 "
+"시험 바인딩합니다. 그렇지 않으면 빼기 할당을 시도합니다. 어느 방향에서도 대출할 수 있는 후보가 없으면(모든 비권한 후보가 대출 "
+"중이거나 일시적으로 사용 중) 서버는 인스턴스 조건에서 기다렸다가 0.1초 후에 다시 시도합니다. 유효한 반환은 기다리는 호출자를 "
+"깨웁니다. 이 대기는 후보가 소진된 회차에만 발생합니다. 성공한 ``palloc()``은 즉시 반환합니다. 등록된 범위가 있는 "
+"클라이언트에서는 포트 반환이 기다리는 호출자를 깨웁니다. 외부 보유자는 클라이언트에 신호하지 않으므로 클라이언트도 0.1초 후에 다시 "
+"확인합니다. 이는 재시도 간격이며 대출의 시간 제한이 아닙니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:169
 #: 32e1b52d021743cfa5970bd81440574f
@@ -866,6 +872,36 @@ msgstr ""
 "기다립니다. 기다리는 동안 행을 추가하지 않고 디스크의 유효한 등록도 다시 쓰지 않습니다. 최종적으로 기록하는 행은 최종 "
 "``self.port``와 범위를 사용합니다. 잘못된 구성이나 범위를 벗어난 회피 결과는 기다리지 않고 계속 ``ValueError``를 "
 "발생시킵니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"서버는 대출 조건을 해제한 상태에서 선택한 후보를 ``self.host``에서 시험 바인딩합니다. 클라이언트와 같은 배타적 로컬 바인딩 "
+"규칙을 사용하며 주소 재사용은 하지 않습니다. 바인딩 충돌은 이번 호출에서 해당 후보를 건너뜁니다. 시험 바인딩이 성공하면 서버는 조건을 "
+"다시 획득하고 대출을 기록하기 전에 인스턴스가 아직 실행 중인지, 현재 권한 하한, 해당 번호가 아직 대출되지 않았는지 다시 확인합니다. "
+"그런 다음 프로브 소켓이 닫힙니다. 모든 비권한 후보가 대출 중이거나 사용 중이면 호출은 같은 등록 범위에서 기다립니다. 일시적인 사용 "
+"때문에 기본 포트를 이동하지 않으며 그 이유로 ``PermissionError``를 발생시키지도 않습니다. 서버가 실행 중일 때 모든 "
+"데이터 후보가 권한 포트가 되면 대출은 ``PermissionError``를 발생시킵니다. 등록, 기존 대출, 기본 리스너, 기존 연결은 "
+"그대로 유지됩니다. 이후 대출은 매번 하한을 다시 확인하므로 하한이 복원되면 같은 인스턴스는 재시작이나 재연결 없이 다시 대출할 수 "
+"있습니다. ``palloc()`` 자체는 번호만 반환하며, 실제 바인딩과 대출 반환은 여전히 호출자 책임입니다. 프로브는 예약이 "
+"아닙니다."
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

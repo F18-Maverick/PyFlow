@@ -675,6 +675,17 @@ means an OS-assigned port while the instance is running. A manual range with
 outstanding loans stays registered until the last loan is returned. A single
 control-connection disconnect does not stop the Server.
 
+On the Server, a manual borrow trial-binds its candidate on the server
+address without holding the loan lock and skips privileged or temporarily
+occupied candidates. If all nonprivileged candidates are lent or occupied,
+file, public-key and relay work waits in the same registered range; if the
+running range has no unprivileged data candidate, the affected borrow raises
+``PermissionError`` and only that operation fails. The registration, existing
+loans, main listener and existing connections stay, and later borrows recheck
+the floor, so restoring it lets the same Server continue without restart or
+reconnect. A probe does not reserve the number for the caller's actual bind;
+bare ``palloc()`` callers still bind it themselves and return the loan.
+
 *Note: For more details about port allocation, please
 visit the Port Allocation API
 sections in :doc:`TCP_Server_APIs` and

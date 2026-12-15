@@ -3990,17 +3990,26 @@ class TCP_Server_Base:  # TCP server class
                     f.write(str(self.server_port_info))
 
     def palloc(self):
-        """Allocate a transfer port, waiting until one is free.
+        """Allocate a transfer port, waiting until a free usable port exists.
 
         In manual mode, the main listening port and ports already lent by
-        this instance are never returned. When every candidate is lent,
-        the call waits for a valid return. A stopped instance returns None
-        in either allocation mode.
+        this instance are never returned. Privileged candidates and candidates
+        occupied on the local address are skipped, and each candidate is
+        trial-bound without holding the loan lock. When every usable candidate
+        is lent or temporarily occupied, the call waits for a return or a free
+        candidate. A stopped instance returns None in either allocation mode.
+        If every data candidate becomes privileged while the server is running,
+        the call raises PermissionError without stopping the server or dropping
+        existing loans.
 
         Returns:
             int | None: Allocated port, 0 when allocation is disabled
                 (``is_hand_alloc_port`` False), or None after the instance
                 has stopped.
+
+        Raises:
+            PermissionError: If manual allocation has no unprivileged data
+                candidate left.
         """
         skipped = set()
         while True:

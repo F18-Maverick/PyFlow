@@ -141,13 +141,11 @@ palloc() Behaviour in Manual Mode
 ---------------------------------
 
 When ``palloc()`` is called in manual mode, it first tries
-additive allocation. If additive allocation returns a
-port, that port is
-returned immediately. Otherwise, it tries subtractive
-allocation. If
-subtractive allocation also
-fails (meaning no ports are available in either direction),
-the server waits on its instance condition and retries after
+additive allocation. If additive allocation selects a candidate, the server
+trial-binds it before lending it. Otherwise,
+it tries subtractive allocation. If neither direction yields a candidate
+that can be lent (all nonprivileged candidates are lent or temporarily
+occupied), the server waits on its instance condition and retries after
 0.1 seconds; a valid return notifies the waiting callers.
 Only the exhausted round pays that wait; a
 successful ``palloc()`` returns straight away.
@@ -165,20 +163,38 @@ On the server, additive allocation works as follows:
   allocator scans all remaining ports in the additive
   direction (starting from
   ``port+1``, stepping by ``port_add_step``, through
-  ``max_port`` inclusive). The first port that is not already in
-  the shared loan table
-  is returned. If none is found, additive allocation
-  fails.
+  ``max_port`` inclusive). It takes the first port that is not
+  already in the shared loan table and is not below the local
+  privilege floor as the candidate for the trial bind. If none is
+  found, additive selection fails.
 - Otherwise, the additive pointer is advanced by
   ``port_add_step``. If the new candidate is already in
-  the shared loan table, it is skipped and the full-range
-  scan above runs; otherwise the candidate is added to the
-  table and returned.
+  the shared loan table or below the local privilege floor, it is
+  skipped and the full-range scan above runs; otherwise it becomes
+  the candidate for the trial bind. It is added to the loan table
+  only after the trial bind and recheck below succeed.
 
 Subtractive allocation works symmetrically, scanning
 downward from ``port - port_add_step`` through ``min_port``
-inclusive and skipping lent ports. The main ``port`` is
-reserved and is not a candidate.
+inclusive. It skips lent ports and ports below the local privilege
+floor. The main ``port`` is reserved and is not a candidate.
+
+The server trial-binds the selected candidate on ``self.host`` while the
+loan condition is released, using the same exclusive local-binding rules
+as the client and without address reuse. A bind conflict skips that
+candidate for this call. After a successful probe the server reacquires
+the condition and rechecks that the instance is still running, the current
+privilege floor and that the number is still unloaned before recording
+the loan; the probe socket then closes. The call waits in the same
+registered range when every nonprivileged candidate is lent or occupied;
+it does not move the main port for temporary occupancy and does not raise
+``PermissionError`` for it. If every data candidate is privileged while
+the server is running, the borrow raises ``PermissionError``. The
+registration, existing loans, main listener and existing connections stay
+intact; every later borrow rechecks the floor, so restoring it lets the
+same instance borrow again without restart or reconnect. Bare ``palloc()``
+returns only the number, and the caller remains responsible for the actual
+bind and for returning the loan; the probe is not a reservation.
 
 The client uses the same starting cursors, candidate order, step size and
 inclusive boundary fallback relative to its local base. It skips ports

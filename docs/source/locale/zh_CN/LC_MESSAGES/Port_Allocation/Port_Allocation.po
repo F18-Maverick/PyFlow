@@ -249,37 +249,41 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "附加分配的工作原理如下："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:149
-#: 5129b2f592414db8968be5cb4b0fbc03
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
 "allocator scans all remaining ports in the additive direction (starting from "
 "``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
-"The first port that is not already in the shared loan table is returned. If "
-"none is found, additive allocation fails."
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
 msgstr ""
 "如果下一个附加步将超过最大允许值，分配器会扫描附加方向上的所有剩余端口（从 ``port+1`` 开始，按 ``port_add_step`` "
-"步进，直到 ``max_port``，含该值）。返回共享借用表中尚未出现的第一个端口。如果找不到，附加分配失败。"
+"步进，直到 ``max_port``，含该值）。它取第一个不在共享借用表中且不低于本机特权下界的端口作为试绑候选。如果找不到，附加选择失败。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:158
-#: 1017aa4005e046e8b68c4e97234fc9df
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
 "Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
-"candidate is already in the shared loan table, it is skipped and the "
-"full-range scan above runs; otherwise the candidate is added to the table "
-"and returned."
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
 msgstr ""
-"否则，附加指针按 ``port_add_step`` 前进。如果新候选已经在共享借用表中，则跳过它并运行上面的全范围扫描；否则将该候选加入借用表并返回。"
+"否则，附加指针按 ``port_add_step`` "
+"前进。如果新候选已经在共享借用表中或低于本机特权下界，则跳过它并运行上面的全范围扫描；否则它成为试绑候选。只有在下面的试绑和复核都成功后，它才会被加入借用表。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:164
-#: 6534294fc4fc4969af094e7175dd029e
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
 "Subtractive allocation works symmetrically, scanning downward from ``port - "
-"port_add_step`` through ``min_port`` inclusive and skipping lent ports. The "
-"main ``port`` is reserved and is not a candidate."
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
 msgstr ""
-"减法分配对称地工作，从 ``port - port_add_step`` 向下扫描到 ``min_port``（含），并跳过已借出的端口。主端口 "
-"``port`` 保留，不作为候选。"
+"减法分配对称地工作，从 ``port - port_add_step`` 向下扫描到 "
+"``min_port``（含）。它会跳过已借出的端口和低于本机特权下界的端口。主端口 ``port`` 保留，不作为候选。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -723,25 +727,26 @@ msgid ""
 msgstr ""
 "在服务器上，两个方向共享一个借用表和一个条件变量。一个方向的分配与另一个方向的归还或分配因此看到同一组借用，有效归还还会唤醒等待的调用者。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:129
-#: 918ebb94f27d4c17b2ff534c96695773
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
 msgid ""
 "When ``palloc()`` is called in manual mode, it first tries additive "
-"allocation. If additive allocation returns a port, that port is returned "
-"immediately. Otherwise, it tries subtractive allocation. If subtractive "
-"allocation also fails (meaning no ports are available in either direction), "
-"the server waits on its instance condition and retries after 0.1 seconds; a "
-"valid return notifies the waiting callers. Only the exhausted round pays "
-"that wait; a successful ``palloc()`` returns straight away. On a client with "
-"a registered range, returning a port wakes waiting callers; external holders "
-"do not signal the client, so it also rechecks after 0.1 seconds. This is a "
-"retry interval, not a timeout for the borrow."
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
 msgstr ""
-"手动模式下调用 ``palloc()`` "
-"时，首先尝试附加分配。如果附加分配返回端口，就立即返回该端口。否则尝试减法分配。如果减法分配也失败（两个方向都没有可用端口），服务器在其实例条件变量上等待，0.1 "
-"秒后重试；有效归还会通知等待的调用者。只有耗尽后的轮次才承担该等待；成功的 ``palloc()`` "
-"会立即返回。在已登记范围的客户端上，归还端口会唤醒等待的调用者；外部持有者不会通知客户端，因此客户端也会在 0.1 "
-"秒后重新检查。这是重试间隔，不是借用超时。"
+"在手动模式下调用 ``palloc()`` "
+"时，它首先尝试附加分配。如果附加分配选出一个候选，服务器会在借出前先试绑它。否则尝试减法分配。如果两个方向都没有可借出的候选（所有非特权候选都已借出或暂时被占用），服务器会在其实例条件变量上等待，0.1 "
+"秒后重试；有效归还会唤醒等待的调用者。只有耗尽的那一轮会付出这段等待；成功的 ``palloc()`` "
+"会立即返回。对于已登记范围的客户端，归还端口会唤醒等待的调用者；外部持有者不会向客户端发出信号，因此客户端也会在 0.1 "
+"秒后重查。这是重试间隔，不是借用的超时。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:169
 #: 32e1b52d021743cfa5970bd81440574f
@@ -826,6 +831,33 @@ msgid ""
 msgstr ""
 "手动服务器的启动选择也会跳过所有数据候选均为特权端口的范围，并在没有完整合规空闲范围时释放登记锁并等待。等待期间不新增登记行，也不改写磁盘上已有的有效登记。最终写入的登记行使用最终的 "
 "``self.port`` 和范围；非法配置或越界的避让结果仍抛出 ``ValueError``，而不是等待。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"服务器在释放借用条件变量后，于 ``self.host`` "
+"上试绑选中的候选，沿用与客户端相同的独占本地绑定规则，且不进行地址复用。绑定冲突会在本次调用中跳过该候选。试绑成功后，服务器重新取得条件变量，并在记录借用前复核实例仍在运行、当前特权下界以及该号码仍然未被借出；随后探测 "
+"socket 关闭。当所有非特权候选都已借出或被占用时，调用会在已登记的同一范围内等待；它不会因暂时占用而迁移主端口，也不会为此抛出 "
+"``PermissionError``。如果服务器运行期间所有数据候选都成为特权端口，借用会抛出 "
+"``PermissionError``。登记、已有借用、主监听和已有连接保持不变；每次后续借用都会重新检查下界，因此恢复下界后，同一实例无需重启或重连即可再次借用。直接调用 "
+"``palloc()`` 时只返回号码，调用者仍负责实际绑定和归还借用；探测不构成保留。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
