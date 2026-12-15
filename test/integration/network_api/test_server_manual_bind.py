@@ -1,6 +1,7 @@
 """Integration tests for Server manual port registration and binding."""
 
 import ast
+import errno
 import socket
 import threading
 import time
@@ -55,6 +56,52 @@ def _bind_free_pair():
             continue
         return high, low_sock, high_sock
     raise RuntimeError("could not find two consecutive free loopback ports")
+
+
+def _free_port_block(count):
+    for _ in range(128):
+        low = free_port()
+        if low < 200 or low + count - 1 > 65535:
+            continue
+        sockets = []
+        try:
+            for port in range(low, low + count):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sockets.append(sock)
+                sock.bind(("127.0.0.1", port))
+        except OSError:
+            for sock in sockets:
+                sock.close()
+            continue
+        for sock in sockets:
+            sock.close()
+        return low
+    raise RuntimeError(f"could not find {count} consecutive free loopback ports")
+
+
+def _free_manual_range_base():
+    # _manual_server defaults to step 1 and three steps: [base - 3, base + 4].
+    return _free_port_block(8) + 3
+
+
+def _loopback_listener():
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2.0)
+    return listener
+
+
+def _observe_pfree(server, monkeypatch):
+    releases = []
+    free = server.pfree
+
+    def observed(port):
+        free(port)
+        releases.append(port)
+
+    monkeypatch.setattr(server, "pfree", observed)
+    return releases
 
 
 @pytest.fixture
@@ -1132,3 +1179,362 @@ def test_running_all_privileged_range_rejects_but_keeps_loans(
     finally:
         low_sock.close()
         high_sock.close()
+
+
+def test_bound_socket_manual_binds_then_listens_on_actual_address(make_server):
+    server = make_server(_free_manual_range_base())
+    sock = server.create_bound_socket()
+    port = sock.getsockname()[1]
+    try:
+        host, bound_port = sock.getsockname()
+        assert host == server.host
+        assert bound_port == port
+        assert server.min_port <= port <= server.max_port
+        assert 0 < port != server.port
+        if hasattr(socket, "SO_ACCEPTCONN"):
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 0
+        with pytest.raises(OSError):
+            sock.getpeername()
+        assert port in server.all_allocated_ports_list
+        sock.listen(1)
+        with socket.create_connection((host, port), timeout=2.0) as peer:
+            with sock.accept()[0] as accepted:
+                peer.sendall(b"A")
+                assert accepted.recv(1) == b"A"
+    finally:
+        sock.close()
+    assert port not in server.all_allocated_ports_list
+
+
+def test_bound_socket_auto_mode_uses_os_port_and_connects(make_server):
+    server = make_server(_free_manual_range_base(), is_hand_alloc_port=False)
+    listener = _loopback_listener()
+    try:
+        with server.create_bound_socket() as sock:
+            host, port = sock.getsockname()
+            assert host == server.host
+            assert port > 0
+            assert server.all_allocated_ports_list == [server.port]
+            if hasattr(socket, "SO_ACCEPTCONN"):
+                assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 0
+            with pytest.raises(OSError):
+                sock.getpeername()
+            sock.connect(listener.getsockname())
+            with listener.accept()[0] as peer:
+                assert peer.getpeername()[1] == port
+                sock.sendall(b"B")
+                assert peer.recv(1) == b"B"
+    finally:
+        listener.close()
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_bound_socket_manual_loan_survives_until_last_stream_closes(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    listener = _loopback_listener()
+    sock = None
+    peer = None
+    stream = None
+    try:
+        sock = server.create_bound_socket()
+        port = sock.getsockname()[1]
+        assert port in server.all_allocated_ports_list
+        sock.connect(listener.getsockname())
+        peer, _ = listener.accept()
+        assert peer.getpeername()[1] == port
+        stream = sock.makefile("rb")
+        sock.close()
+        assert port in server.all_allocated_ports_list
+        assert releases == []
+        sock.close()
+        assert port in server.all_allocated_ports_list
+        assert releases == []
+        peer.sendall(b"C")
+        assert stream.read(1) == b"C"
+        stream.close()
+        stream = None
+        assert port not in server.all_allocated_ports_list
+        assert releases == [port]
+        sock.close()
+        assert releases == [port]
+    finally:
+        if stream is not None:
+            stream.close()
+        if peer is not None:
+            peer.close()
+        if sock is not None:
+            sock.close()
+        listener.close()
+
+
+def test_bound_socket_context_closes_once_and_rejects_descriptor_transfer(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    with server.create_bound_socket() as sock:
+        port = sock.getsockname()[1]
+        assert port in server.all_allocated_ports_list
+        for action in (sock.detach, sock.dup):
+            with pytest.raises(OSError):
+                action()
+        if hasattr(sock, "share"):
+            with pytest.raises(OSError):
+                sock.share(0)
+        assert sock.fileno() != -1
+        assert port in server.all_allocated_ports_list
+    assert port not in server.all_allocated_ports_list
+    assert len(releases) == 1
+    sock.close()
+    assert len(releases) == 1
+    with pytest.raises(ValueError, match="leave"):
+        with server.create_bound_socket() as failed:
+            failed_port = failed.getsockname()[1]
+            assert failed_port in server.all_allocated_ports_list
+            raise ValueError("leave")
+    assert failed_port not in server.all_allocated_ports_list
+    assert len(releases) == 2
+    failed.close()
+    assert len(releases) == 2
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_bound_socket_conflict_reborrows_in_same_registration(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    unrelated = server.palloc()
+    rows = _rows(server)
+    releases = _observe_pfree(server, monkeypatch)
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    original_alloc = server.palloc
+    loans = []
+
+    def raced():
+        port = original_alloc()
+        if port and not loans:
+            thief.bind((server.host, port))
+            thief.listen(1)
+        loans.append(port)
+        return port
+
+    monkeypatch.setattr(server, "palloc", raced)
+    sock = None
+    try:
+        sock = server.create_bound_socket()
+        assert len(loans) == 2
+        first, second = loans
+        actual = sock.getsockname()[1]
+        assert first != second == actual
+        assert server.min_port <= first <= server.max_port
+        assert server.min_port <= second <= server.max_port
+        assert 0 < second != server.port
+        assert releases == [first]
+        assert unrelated in server.all_allocated_ports_list
+        assert second in server.all_allocated_ports_list
+        assert _rows(server) == rows
+        sock.close()
+        assert releases == [first, second]
+        sock.close()
+        assert releases == [first, second]
+        assert unrelated in server.all_allocated_ports_list
+        assert _rows(server) == rows
+    finally:
+        if sock is not None:
+            sock.close()
+        thief.close()
+    server.pfree(unrelated)
+    assert server.all_allocated_ports_list == [server.port]
+    assert _rows(server) == rows
+
+
+def test_bound_socket_stop_after_actual_bind_cleans_up(make_server, monkeypatch):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    original_alloc = server.palloc
+    original_bind = connect_tcp_module._try_manual_bind
+    attempts = []
+
+    def stop_after_bind(sock, host, port):
+        result = original_bind(sock, host, port)
+        attempts.append((port, sock))
+        server.stop()
+        return result
+
+    def borrow_then_stop():
+        port = original_alloc()
+        monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", stop_after_bind)
+        return port
+
+    monkeypatch.setattr(server, "palloc", borrow_then_stop)
+    with pytest.raises(RuntimeError):
+        server.create_bound_socket()
+    assert attempts
+    port, sock = attempts[0]
+    assert sock.fileno() == -1
+    assert releases == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert not Path(server.port_temp_info_path).exists()
+
+
+def test_bound_socket_non_conflict_bind_error_cleans_up(make_server, monkeypatch):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    original_alloc = server.palloc
+    attempts = []
+
+    def fail_bind(sock, host, port):
+        attempts.append((port, sock))
+        raise OSError(errno.EIO, "injected bind error")
+
+    def borrow_then_fail():
+        port = original_alloc()
+        monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", fail_bind)
+        return port
+
+    monkeypatch.setattr(server, "palloc", borrow_then_fail)
+    with pytest.raises(OSError) as caught:
+        server.create_bound_socket()
+    assert caught.value.errno == errno.EIO
+    assert attempts
+    port, sock = attempts[0]
+    assert sock.fileno() == -1
+    assert releases == [port]
+    assert port not in server.all_allocated_ports_list
+    assert Path(server.port_temp_info_path).exists()
+
+
+def test_bound_socket_socket_construction_failure_releases_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+
+    def fail_socket(loan):
+        raise OSError(errno.EIO, "injected socket construction failure")
+
+    monkeypatch.setattr(connect_tcp_module, "_LoanedClientSocket", fail_socket)
+    with pytest.raises(OSError) as caught:
+        server.create_bound_socket()
+    assert caught.value.errno == errno.EIO
+    assert len(releases) == 1
+    assert server.all_allocated_ports_list == [server.port]
+    assert Path(server.port_temp_info_path).exists()
+
+
+def test_stopped_server_rejects_bound_socket(make_server):
+    server = make_server(_free_manual_range_base())
+    server.stop()
+    with pytest.raises(RuntimeError):
+        server.create_bound_socket()
+    assert server.all_allocated_ports_list == [server.port]
+    assert not Path(server.port_temp_info_path).exists()
+
+
+def test_bound_socket_survives_server_stop_until_close(make_server):
+    server = make_server(_free_manual_range_base())
+    sock = server.create_bound_socket()
+    port = sock.getsockname()[1]
+    try:
+        server.stop()
+        assert sock.fileno() != -1
+        assert sock.getsockname()[1] == port
+        assert port in server.all_allocated_ports_list
+        assert Path(server.port_temp_info_path).exists()
+        sock.listen(1)
+        with socket.create_connection((server.host, port), timeout=2.0) as peer:
+            with sock.accept()[0] as accepted:
+                peer.sendall(b"D")
+                assert accepted.recv(1) == b"D"
+    finally:
+        sock.close()
+    assert port not in server.all_allocated_ports_list
+    assert not Path(server.port_temp_info_path).exists()
+
+
+def test_bound_socket_fixed_palloc_does_not_own_caller_loan(make_server, monkeypatch):
+    server = make_server(_free_manual_range_base())
+    caller_port = server.palloc()
+    releases = _observe_pfree(server, monkeypatch)
+    monkeypatch.setattr(server, "palloc", lambda: caller_port)
+    sock = server.create_bound_socket()
+    try:
+        assert sock.getsockname()[1] == caller_port
+        assert caller_port in server.all_allocated_ports_list
+        assert releases == []
+    finally:
+        sock.close()
+    assert caller_port in server.all_allocated_ports_list
+    assert releases == []
+    server.pfree(caller_port)
+
+
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_bound_socket_reborrow_waits_when_all_ports_are_busy(
+    make_server, monkeypatch, outcome
+):
+    high, low_sock, high_sock = _bind_free_pair()
+    low_sock.close()
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    pending = None
+    created = None
+    try:
+        floor = [high - 1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        releases = _observe_pfree(server, monkeypatch)
+        waiting = _observe_loan_waits(server, monkeypatch)
+        original_alloc = server.palloc
+        loans = []
+
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        pending = background_call(server.create_bound_socket)
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        if outcome == "space-freed":
+            high_sock.close()
+            created = pending.result(timeout=3.0)
+            assert created.getsockname()[1] == high
+            assert releases == [high - 1]
+            assert high in server.all_allocated_ports_list
+            created.close()
+            assert releases == [high - 1, high]
+        elif outcome == "stop":
+            server.stop()
+            with pytest.raises(RuntimeError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert server.all_allocated_ports_list == [server.port]
+            assert not Path(server.port_temp_info_path).exists()
+        else:
+            floor[0] = high + 1
+            with pytest.raises(PermissionError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert not server._stopped
+            assert server.all_allocated_ports_list == [server.port]
+            assert Path(server.port_temp_info_path).exists()
+    finally:
+        if created is not None:
+            created.close()
+        if pending is not None and not pending.done():
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+        thief.close()
+        high_sock.close()
+        low_sock.close()
