@@ -3060,6 +3060,13 @@ class TCP_Server_Base:  # TCP server class
         """
         if is_hand_alloc_port and not (0 < max_clients <= port_range_num):
             raise ValueError("manual port allocation requires 0 < max_clients <= port_range_num")
+        if is_hand_alloc_port and port_add_step <= 0:
+            raise ValueError("manual port allocation requires port_add_step > 0")
+        if is_hand_alloc_port and (
+            port - port_add_step * port_range_num < 1
+            or port + 1 + port_add_step * port_range_num > 65535
+        ):
+            raise ValueError("manual port allocation range must stay within 1..65535")
         self.max_mem_buff = max_mem_buff * 1024 * 1024
         self.recv_messages_chunk_len = recv_messages_chunk_len
         self.file_transfer_chunk_len = file_transfer_chunk_len
@@ -3833,6 +3840,8 @@ class TCP_Server_Base:  # TCP server class
             self.server_port_info = []
             self.min_port = self.port - self.port_add_step * self.port_range_num
             self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
+            if self.min_port < 1 or self.max_port > 65535:
+                raise ValueError("manual port allocation range must stay within 1..65535")
             each_server_info = {
                 "server_id": self.server_num,
                 "host": self.host,
@@ -3873,6 +3882,8 @@ class TCP_Server_Base:  # TCP server class
                 self.port = auto_port_add
             self.min_port = self.port - self.port_add_step * self.port_range_num
             self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
+            if self.min_port < 1 or self.max_port > 65535:
+                raise ValueError("manual port allocation range must stay within 1..65535")
             each_server_info = {
                 "server_id": self.server_num,
                 "host": self.host,
