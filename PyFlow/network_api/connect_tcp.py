@@ -4002,20 +4002,48 @@ class TCP_Server_Base:  # TCP server class
                 (``is_hand_alloc_port`` False), or None after the instance
                 has stopped.
         """
-        with self._port_loan_condition:
-            while True:
+        skipped = set()
+        while True:
+            with self._port_loan_condition:
                 if self._stopped:
                     return None
                 if not self.is_hand_alloc_port:
                     return 0
-                alloc_port = self._file_palloc()
-                if alloc_port is not None:
-                    return alloc_port
-                alloc_port = self._spy_palloc()
-                if alloc_port is not None:
-                    return alloc_port
-                # both directions are exhausted: wait for a port to come back
-                self._port_loan_condition.wait(timeout=0.1)
+                first = _first_unprivileged_port(self.host)
+                if self.max_port < first:
+                    self._port_loan_condition.notify_all()
+                    raise PermissionError(
+                        errno.EACCES, "manual port range contains only privileged ports"
+                    )
+                unavailable = skipped.union(self.all_allocated_ports_list)
+                port = self._file_palloc(first, unavailable)
+                if port is None:
+                    port = self._spy_palloc(first, unavailable)
+                if port is None:
+                    # both directions are exhausted: wait for a return or an
+                    # external release; the lock is released during the wait
+                    self._port_loan_condition.wait(timeout=0.1)
+                    skipped.clear()
+                    continue
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                if not _try_manual_bind(probe, self.host, port):
+                    skipped.add(port)
+                    continue
+                first = _first_unprivileged_port(self.host)
+                with self._port_loan_condition:
+                    if self._stopped:
+                        return None
+                    if self.max_port < first:
+                        self._port_loan_condition.notify_all()
+                        raise PermissionError(
+                            errno.EACCES,
+                            "manual port range contains only privileged ports",
+                        )
+                    if port < first or port in self.all_allocated_ports_list:
+                        skipped.add(port)
+                        continue
+                    self.all_allocated_ports_list.append(port)
+                    return port
 
     def pfree(self, port):
         """Release a port obtained from `palloc`.
@@ -4048,24 +4076,26 @@ class TCP_Server_Base:  # TCP server class
         if stopped:
             self._free_port()
 
-    def _file_palloc(self):
-        """Allocate the next port above the base, or the first free one in range.
+    def _file_palloc(self, first, unavailable):
+        """Select a candidate above the base without recording a loan.
 
         The caller holds ``_port_loan_condition``.
 
         Returns:
-            int: Allocated port; None when the upward range is exhausted; 0 when
-                allocation is disabled (``is_hand_alloc_port`` False).
+            int: Candidate port; None when the upward range has no available
+                candidate; 0 when allocation is disabled
+                (``is_hand_alloc_port`` False).
         """
         if self.is_hand_alloc_port:
             if self.add_latest_port + self.port_add_step <= self.max_port:
                 self.add_latest_port += self.port_add_step
-                if self.add_latest_port not in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.append(self.add_latest_port)
+                if (
+                    self.add_latest_port >= first
+                    and self.add_latest_port not in unavailable
+                ):
                     return self.add_latest_port
             for step in range(self.port + 1, self.max_port + 1, self.port_add_step):
-                if step not in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.append(step)
+                if step >= first and step not in unavailable:
                     return step
             return None
         else:
@@ -4091,28 +4121,30 @@ class TCP_Server_Base:  # TCP server class
         else:
             pass
 
-    def _spy_palloc(self):
-        """Allocate the next port below the base, or the first free one in range.
+    def _spy_palloc(self, first, unavailable):
+        """Select a candidate below the base without recording a loan.
 
         The caller holds ``_port_loan_condition``.
 
         Returns:
-            int: Allocated port; None when the downward range is exhausted; 0 when
-                allocation is disabled (``is_hand_alloc_port`` False).
+            int: Candidate port; None when the downward range has no available
+                candidate; 0 when allocation is disabled
+                (``is_hand_alloc_port`` False).
         """
         if self.is_hand_alloc_port:
             if self.minus_latest_port - self.port_add_step >= self.min_port:
                 self.minus_latest_port -= self.port_add_step
-                if self.minus_latest_port not in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.append(self.minus_latest_port)
+                if (
+                    self.minus_latest_port >= first
+                    and self.minus_latest_port not in unavailable
+                ):
                     return self.minus_latest_port
             for step in range(
                 self.port - self.port_add_step,
                 self.min_port - 1,
                 -self.port_add_step,
             ):
-                if step not in self.all_allocated_ports_list:
-                    self.all_allocated_ports_list.append(step)
+                if step >= first and step not in unavailable:
                     return step
             return None
         else:
