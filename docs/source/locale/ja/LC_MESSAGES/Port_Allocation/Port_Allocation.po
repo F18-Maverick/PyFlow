@@ -899,6 +899,71 @@ msgstr ""
 "を発生させます。登録、既存の借用、メインリスナー、既存の接続はそのまま残ります。後続の借用は毎回下限を再確認するため、下限が復元されれば同じインスタンスは再起動や再接続なしで再び借用できます。``palloc()`` "
 "を直接呼び出す場合は番号だけを返し、実際のバインドと借用の返却は呼び出し元の責任のままです。プローブは予約ではありません。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**拡張用のバインド済みソケットを作成する**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"``palloc()`` と別途バインドを分ける代わりに ``server.create_bound_socket()`` を使用してください。返される "
+"IPv4 TCP ソケットはすでに ``server.host`` 上でバインド済みですが、待受も接続もしていません。自動モードではソケットがポート "
+"``0`` をバインドし、OS "
+"がポートを選びます。手動モードで実際のバインド前にポートが奪われた場合、その借用を返却し、同じ登録内で別のポートを試します。セットアップはポート "
+"``0`` に切り替わりません。実際のアドレスは ``getsockname()`` で読み取ります。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"どちらの形式もソケットを閉じ、手動モードでは借用をちょうど 1 回返却します。そのポートに ``pfree()`` "
+"を呼び出したり、ソケットのディスクリプタを複製・転送したり、2 "
+"つ目のソケットを作成する低レベルのファイル転送メソッドにポートを渡したりしないでください。``sock.makefile()`` "
+"で開いたストリームも閉じてください。ストリームはソケットを開いたままにする可能性があります。バインド済みソケットは制御接続の切断後も使用でき、`stop()` "
+"によって閉じられません。保持者が閉じ、ソケットと最後のストリームが閉じたときに手動借用が返却されます。サーバーがすでに停止しているか、セットアップ中に停止した場合、作成は "
+"``RuntimeError`` を発生させます。非競合のバインドエラーはソケットと借用をクリーンアップし、元のエラーを伝播します。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:461
+#: 245ed05ef4ea4bb5a38c387210d38f8e
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number."
+msgstr ""
+"``palloc()`` を上書きして、サーバー登録から借用せずに固定番号を自分のプールから返す場合、PyFlow "
+"はそれを固定ポートとして扱います。その番号をプールに返す責任は拡張側に残ります。ソケットはその番号を返却しません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

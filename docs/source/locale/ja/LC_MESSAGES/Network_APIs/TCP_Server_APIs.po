@@ -2238,6 +2238,46 @@ msgstr ""
 "を発生させますが、サーバーを停止せず、既存の借用を破棄せず、制御接続も閉じません。後続の借用は下限を再確認するため、下限を復元すれば再起動や再接続は不要です。``palloc()`` "
 "を直接呼び出す場合は番号だけを返します。プローブは予約ではなく、呼び出し元がバインドして返却する必要があります。"
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:967
+#: 389a6e93ff0a4620b4c85153005df953
+msgid ""
+"Server extension bound sockets"
+msgstr ""
+"サーバー拡張用のバインド済みソケット"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:969
+#: ed30f1e015884c6e87cb80d65d4743af
+msgid ""
+"``create_bound_socket()`` returns an IPv4 TCP socket already bound on "
+"``server.host`` but not listening or connected. Use it with ``with`` or "
+"close it explicitly; read the actual address with ``getsockname()``. "
+"Automatic mode binds port ``0``. A manual borrow is owned by the returned "
+"socket until the socket and all of its ``makefile()`` streams close; if the "
+"port is taken before the actual bind, that loan is returned and another port "
+"in the same registration is tried. Do not call ``pfree()`` for its port, "
+"duplicate or transfer its descriptor, or pass its port to a low-level file "
+"API that creates a second socket. A delivered socket survives "
+"control-connection disconnect and `stop()`; a stopped server rejects "
+"creation, and stop during creation raises ``RuntimeError``. See "
+":doc:`../Port_Allocation/Port_Allocation` for usage examples and the "
+"fixed-port hook rule."
+msgstr ""
+"``create_bound_socket()`` は、``server.host`` 上ですでにバインドされているが待受も接続もしていない IPv4 "
+"TCP ソケットを返します。``with`` で使うか明示的に閉じてください。実際のアドレスは ``getsockname()`` "
+"で読み取ります。自動モードはポート ``0`` をバインドします。手動借用は、ソケットとそのすべての ``makefile()`` "
+"ストリームが閉じるまで返されたソケットが所有します。実際のバインド前にポートが奪われた場合、その借用を返却し、同じ登録内で別のポートを試します。そのポートに "
+"``pfree()`` を呼び出したり、ディスクリプタを複製・転送したり、2 つ目のソケットを作成する低レベルのファイル API "
+"にポートを渡したりしないでください。交付されたソケットは制御接続の切断と `stop()` "
+"後も使用できます。停止済みサーバーは作成を拒否し、作成中の停止は ``RuntimeError`` を発生させます。使用例と固定ポートフックの規則は "
+":doc:`../Port_Allocation/Port_Allocation` を参照してください。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1283
+#: 6aa9cd86097a492caafc706df57800c8
+msgid ""
+"`create_bound_socket`"
+msgstr ""
+"`create_bound_socket`"
+
 #~ msgid ""
 #~ "*Note: In the main class of the"
 #~ " TCP server setup API, we initialize"

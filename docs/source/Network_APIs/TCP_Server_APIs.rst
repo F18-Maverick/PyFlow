@@ -961,6 +961,25 @@ an explicit port is supplied. A temporary listener or client already returned
 to its holder is not closed by `stop()`; the holder stops it through its event
 or closes the socket. `stop()` does not wait for unrelated extensions.
 
+.. _tcp-server-bound-socket:
+
+Server extension bound sockets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``create_bound_socket()`` returns an IPv4 TCP socket already bound on
+``server.host`` but not listening or connected. Use it with ``with`` or close it
+explicitly; read the actual address with ``getsockname()``. Automatic mode binds
+port ``0``. A manual borrow is owned by the returned socket until the socket
+and all of its ``makefile()`` streams close; if the port is taken before the
+actual bind, that loan is returned and another port in the same registration is
+tried. Do not call ``pfree()`` for its port, duplicate or transfer its
+descriptor, or pass its port to a low-level file API that creates a second
+socket. A delivered socket survives control-connection disconnect and `stop()`;
+a stopped server rejects creation, and stop during creation raises
+``RuntimeError``. See
+:doc:`../Port_Allocation/Port_Allocation` for usage examples and the fixed-port
+hook rule.
+
 .. _tcp-server-console-commands:
 
 TCP Server console commands
@@ -1262,6 +1281,7 @@ are as follows:
     - `call_extension_functions`
     - `_execute_custom_handler`
     - `submit_task`
+    - `create_bound_socket`
     - `create_temporary_server`
     - `create_temporary_client`
 

@@ -1033,6 +1033,80 @@ msgstr ""
 "только номер, а фактическая привязка и возврат займа по-прежнему лежат на "
 "вызывающем; предварительная привязка не является резервированием."
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**Создание привязанного сокета для расширения**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"Предпочитайте ``server.create_bound_socket()`` отдельным вызовам "
+"``palloc()`` и привязки. Возвращаемый IPv4 TCP-сокет уже привязан на "
+"``server.host``, но не прослушивает и не подключён. В автоматическом режиме "
+"сокет привязывается к порту ``0``, и ОС выбирает порт. В ручном режиме, если "
+"порт занят до фактической привязки, этот заём возвращается и в той же "
+"регистрации пробуется другой порт; настройка не переключается на порт ``0``. "
+"Фактический адрес читайте через ``getsockname()``."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"Обе формы закрывают сокет и в ручном режиме возвращают его заём ровно один "
+"раз. Не вызывайте ``pfree()`` для этого порта, не дублируйте и не "
+"передавайте дескриптор сокета и не передавайте его порт низкоуровневому "
+"методу файловой передачи, который создаёт второй сокет. Закрывайте также "
+"потоки, открытые через ``sock.makefile()``: они могут держать сокет "
+"открытым. Привязанный сокет остаётся доступным после отключения управляющего "
+"соединения и не закрывается в `stop()`; его закрывает владелец, а ручной "
+"заём возвращается, когда сокет и его последний поток закрываются. Создание "
+"выбрасывает ``RuntimeError``, если сервер уже остановлен или останавливается "
+"во время настройки; ошибка привязки, не связанная с конфликтом, очищает "
+"сокет и заём и передаёт исходную ошибку."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:461
+#: 245ed05ef4ea4bb5a38c387210d38f8e
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number."
+msgstr ""
+"Если вы переопределяете ``palloc()``, чтобы предоставлять фиксированный "
+"номер из своего пула без займа из реестра сервера, PyFlow считает его "
+"фиксированным портом. Ответственность за его возврат в пул остаётся на "
+"расширении; сокет этот номер не возвращает."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

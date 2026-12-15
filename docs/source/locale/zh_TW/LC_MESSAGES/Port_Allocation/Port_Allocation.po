@@ -860,6 +860,69 @@ msgstr ""
 "``PermissionError``。登記、已有借用、主監聽和已有連線保持不變；每次後續借用都會重新檢查下界，因此恢復下界後，同一執行個體無需重新啟動或重新連線即可再次借用。直接呼叫 "
 "``palloc()`` 時只傳回號碼，呼叫者仍負責實際綁定與歸還借用；探測不構成保留。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**為擴充建立已綁定 socket**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"優先使用 ``server.create_bound_socket()``，而不是分開呼叫 ``palloc()`` 與綁定。傳回的 IPv4 TCP "
+"socket 已綁定在 ``server.host`` 上，但既未監聽也未連線。自動模式下 socket 綁定埠 "
+"``0``，由作業系統選擇埠。手動模式下，如果埠在實際綁定前被搶占，會歸還該借用並在同一登記內嘗試另一個埠；設定過程不會切換到埠 ``0``。使用 "
+"``getsockname()`` 讀取實際位址。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"兩種形式都會關閉 socket，並在手動模式下恰好歸還一次其借用。不要對該埠呼叫 ``pfree()``，不要複製或轉移 socket "
+"的描述符，也不要將其埠傳給會建立第二個 socket 的低階檔案傳輸方法。還要關閉透過 ``sock.makefile()`` 開啟的流：它們可能使 "
+"socket 保持開啟。控制連線中斷後，已綁定 socket 仍可使用，且不會被 `stop()` 關閉；由持有者關閉它，其手動借用會在 socket "
+"及其最後一個流關閉時歸還。如果伺服器已停止或在設定期間停止，建立會拋出 ``RuntimeError``；非衝突綁定錯誤會清理 socket "
+"與借用，並傳播原始錯誤。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:461
+#: 245ed05ef4ea4bb5a38c387210d38f8e
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number."
+msgstr ""
+"如果你重寫 ``palloc()``，從自己的池中提供固定號碼而不從伺服器登記中借用，PyFlow 會將其視為固定埠。你的擴充仍需負責將其歸還到該池；該 "
+"socket 不會歸還這個號碼。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

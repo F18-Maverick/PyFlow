@@ -4092,7 +4092,29 @@ class TCP_Server_Base:  # TCP server class
             self._free_port()
 
     def create_bound_socket(self):
-        """Return an IPv4 socket bound on this server, not listening or connected."""
+        """Open a bound IPv4 TCP socket for an extension on this server.
+
+        In manual mode the socket owns one true loan from `palloc` until the
+        socket and its last `makefile` stream close. If the port is taken before
+        the actual bind, that loan is returned and another port in the same
+        registration is tried. Automatic mode binds port 0 and the OS chooses.
+        The socket is bound on ``self.host`` but not listening or connected; read
+        ``getsockname()`` for the actual address. A custom `palloc` hook returning
+        a fixed number without borrowing from the manual registry is treated as a
+        fixed port and is not returned by the socket.
+
+        Returns:
+            socket.socket: A bound socket. Use it as a context manager or call
+                ``close()``; do not call `pfree` for its port, duplicate or
+                transfer its descriptor, or pass its port to a low-level API
+                that creates a second socket. Close streams from `makefile` too.
+
+        Raises:
+            RuntimeError: If the server has stopped or stops during setup, or
+                the borrow is cancelled.
+            PermissionError: If the manual range has no unprivileged candidate.
+            OSError: If binding fails for a non-retryable reason.
+        """
         loan = _ServerPortLoan(self)
         port = loan.acquire()
         if port is None:

@@ -2449,6 +2449,51 @@ msgstr ""
 "предварительная привязка не является резервированием, и вызывающий всё ещё "
 "должен привязать его и вернуть заём."
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:967
+#: 389a6e93ff0a4620b4c85153005df953
+msgid ""
+"Server extension bound sockets"
+msgstr ""
+"Привязанные сокеты расширений сервера"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:969
+#: ed30f1e015884c6e87cb80d65d4743af
+msgid ""
+"``create_bound_socket()`` returns an IPv4 TCP socket already bound on "
+"``server.host`` but not listening or connected. Use it with ``with`` or "
+"close it explicitly; read the actual address with ``getsockname()``. "
+"Automatic mode binds port ``0``. A manual borrow is owned by the returned "
+"socket until the socket and all of its ``makefile()`` streams close; if the "
+"port is taken before the actual bind, that loan is returned and another port "
+"in the same registration is tried. Do not call ``pfree()`` for its port, "
+"duplicate or transfer its descriptor, or pass its port to a low-level file "
+"API that creates a second socket. A delivered socket survives "
+"control-connection disconnect and `stop()`; a stopped server rejects "
+"creation, and stop during creation raises ``RuntimeError``. See "
+":doc:`../Port_Allocation/Port_Allocation` for usage examples and the "
+"fixed-port hook rule."
+msgstr ""
+"``create_bound_socket()`` возвращает IPv4 TCP-сокет, уже привязанный на "
+"``server.host``, но не прослушивающий и не подключённый. Используйте его с "
+"``with`` или закрывайте явно; фактический адрес читайте через "
+"``getsockname()``. Автоматический режим привязывается к порту ``0``. Ручной "
+"заём принадлежит возвращённому сокету, пока не закроются сокет и все его "
+"потоки ``makefile()``; если порт занят до фактической привязки, этот заём "
+"возвращается и в той же регистрации пробуется другой порт. Не вызывайте "
+"``pfree()`` для его порта, не дублируйте и не передавайте его дескриптор и "
+"не передавайте порт низкоуровневому файловому API, создающему второй сокет. "
+"Переданный сокет остаётся доступным после отключения управляющего соединения "
+"и `stop()`; остановленный сервер отклоняет создание, а остановка во время "
+"создания выбрасывает ``RuntimeError``. Примеры использования и правило "
+"фиксированного хука порта см. в :doc:`../Port_Allocation/Port_Allocation`."
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1283
+#: 6aa9cd86097a492caafc706df57800c8
+msgid ""
+"`create_bound_socket`"
+msgstr ""
+"`create_bound_socket`"
+
 #~ msgid ""
 #~ "*Note: In the main class of the"
 #~ " TCP server setup API, we initialize"

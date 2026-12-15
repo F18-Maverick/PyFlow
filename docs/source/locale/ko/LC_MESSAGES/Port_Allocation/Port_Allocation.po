@@ -903,6 +903,71 @@ msgstr ""
 "있습니다. ``palloc()`` 자체는 번호만 반환하며, 실제 바인딩과 대출 반환은 여전히 호출자 책임입니다. 프로브는 예약이 "
 "아닙니다."
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**확장용 바인딩된 소켓 만들기**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"``palloc()``와 바인딩을 따로 호출하는 대신 ``server.create_bound_socket()``를 사용하세요. 반환된 "
+"IPv4 TCP 소켓은 이미 ``server.host``에 바인딩되어 있지만 수신 대기 중이거나 연결된 상태는 아닙니다. 자동 모드에서는 "
+"소켓이 포트 ``0``을 바인딩하고 OS가 포트를 선택합니다. 수동 모드에서 실제 바인딩 전에 포트를 빼앗기면 해당 대출을 반환하고 같은 "
+"등록 범위에서 다른 포트를 시도합니다. 설정은 포트 ``0``으로 전환하지 않습니다. 실제 주소는 ``getsockname()``으로 "
+"읽습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"두 형식 모두 소켓을 닫고 수동 모드에서는 대출을 정확히 한 번 반환합니다. 해당 포트에 ``pfree()``를 호출하거나 소켓 설명자를 "
+"복제·전송하거나, 두 번째 소켓을 만드는 저수준 파일 전송 메서드에 포트를 넘기지 마세요. ``sock.makefile()``로 연 "
+"스트림도 닫으세요. 스트림이 소켓을 열린 상태로 유지할 수 있습니다. 바인딩된 소켓은 제어 연결이 끊어진 후에도 사용할 수 있으며 "
+"`stop()`으로 닫히지 않습니다. 보유자가 닫고, 소켓과 마지막 스트림이 닫힐 때 수동 대출이 반환됩니다. 서버가 이미 중지되었거나 "
+"설정 중에 중지되면 생성이 ``RuntimeError``를 발생시킵니다. 비충돌 바인딩 오류는 소켓과 대출을 정리하고 원래 오류를 "
+"전파합니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:461
+#: 245ed05ef4ea4bb5a38c387210d38f8e
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number."
+msgstr ""
+"서버 등록에서 대출하지 않고 자체 풀의 고정 번호를 제공하도록 ``palloc()``을 재정의하면 PyFlow는 이를 고정 포트로 "
+"처리합니다. 해당 번호를 풀로 반환할 책임은 여전히 확장에 있습니다. 소켓은 그 번호를 반환하지 않습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

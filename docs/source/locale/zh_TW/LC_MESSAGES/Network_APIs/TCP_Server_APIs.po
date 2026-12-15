@@ -2091,6 +2091,45 @@ msgstr ""
 "``PermissionError``，但不會停止伺服器、丟棄已有借用或關閉控制連線；後續借用會重新檢查下界，因此恢復下界無需重新啟動或重新連線。直接呼叫 "
 "``palloc()`` 時只傳回號碼；探測不構成保留，呼叫者仍需綁定它並歸還。"
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:967
+#: 389a6e93ff0a4620b4c85153005df953
+msgid ""
+"Server extension bound sockets"
+msgstr ""
+"伺服器擴充已綁定 socket"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:969
+#: ed30f1e015884c6e87cb80d65d4743af
+msgid ""
+"``create_bound_socket()`` returns an IPv4 TCP socket already bound on "
+"``server.host`` but not listening or connected. Use it with ``with`` or "
+"close it explicitly; read the actual address with ``getsockname()``. "
+"Automatic mode binds port ``0``. A manual borrow is owned by the returned "
+"socket until the socket and all of its ``makefile()`` streams close; if the "
+"port is taken before the actual bind, that loan is returned and another port "
+"in the same registration is tried. Do not call ``pfree()`` for its port, "
+"duplicate or transfer its descriptor, or pass its port to a low-level file "
+"API that creates a second socket. A delivered socket survives "
+"control-connection disconnect and `stop()`; a stopped server rejects "
+"creation, and stop during creation raises ``RuntimeError``. See "
+":doc:`../Port_Allocation/Port_Allocation` for usage examples and the "
+"fixed-port hook rule."
+msgstr ""
+"``create_bound_socket()`` 傳回一個 IPv4 TCP socket，已綁定在 ``server.host`` "
+"上，但未監聽也未連線。可以用 ``with`` 使用它，或顯式關閉；使用 ``getsockname()`` 讀取實際位址。自動模式綁定埠 "
+"``0``。手動借用由傳回的 socket 持有，直到該 socket 及其所有 ``makefile()`` "
+"流關閉；如果埠在實際綁定前被搶占，會歸還該借用並在同一登記內嘗試另一個埠。不要對其埠呼叫 "
+"``pfree()``，不要複製或轉移其描述符，也不要將其埠傳給會建立第二個 socket 的低階檔案 API。已交付的 socket 在控制連線中斷和 "
+"`stop()` 後仍保持可用；已停止的伺服器會拒絕建立，建立期間停止會拋出 ``RuntimeError``。用法範例與固定埠鉤子規則請參見 "
+":doc:`../Port_Allocation/Port_Allocation`。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1283
+#: 6aa9cd86097a492caafc706df57800c8
+msgid ""
+"`create_bound_socket`"
+msgstr ""
+"`create_bound_socket`"
+
 #~ msgid ""
 #~ "*Note: In the main class of the"
 #~ " TCP server setup API, we initialize"

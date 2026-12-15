@@ -394,6 +394,7 @@ Public API Definitions
 
     def palloc(self)
     def pfree(self, port)
+    def create_bound_socket(self)
 
 ``palloc()`` returns an available port number. In automatic
 mode it returns ``0``. In manual mode it returns a concrete
@@ -423,6 +424,44 @@ The former additive ``file_palloc`` / ``file_pfree`` and subtractive
 and ``pfree(port)`` instead. The server registers and releases its range in
 the persistent log itself (both operations are no-ops in automatic mode);
 do not call ``alloc_port``, ``free_port``, ``hand_alloc_port`` or ``hand_free_port``.
+
+**Creating a bound socket for an extension**
+
+Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and bind.
+The returned IPv4 TCP socket is already bound on ``server.host``, but it is not
+listening or connected. In automatic mode the socket binds port ``0`` and the
+OS chooses the port. In manual mode, if a port is taken before the actual bind,
+that loan is returned and another port in the same registration is tried; setup
+does not switch to port ``0``. Read the actual address with ``getsockname()``.
+
+.. code-block:: python
+
+    with server.create_bound_socket() as listener:
+        listener.listen()
+        port = listener.getsockname()[1]  # actual port to advertise to the peer
+        # Accept connections on this listener.
+
+    sock = server.create_bound_socket()
+    try:
+        sock.connect(peer_address)
+        sock.sendall(data)
+    finally:
+        sock.close()
+
+Both forms close the socket and, in manual mode, return its loan exactly once.
+Do not call ``pfree()`` for that port, duplicate or transfer the socket's
+descriptor, or pass its port to a low-level file-transfer method that creates a
+second socket. Close any streams opened with ``sock.makefile()`` as well: they
+can keep the socket open. A bound socket stays usable after a control connection
+disconnects and is not closed by `stop()`; the holder closes it, and its manual
+loan is returned when the socket and its last stream close. Creation raises
+``RuntimeError`` if the server has stopped or stops during setup; a non-conflict bind error
+cleans up the socket and loan and propagates the original error.
+
+If you override ``palloc()`` to supply a fixed number from your own pool without
+borrowing it from the server registry, PyFlow treats it as a fixed port. Your
+extension remains responsible for returning it to that pool; the socket does not
+return that number.
 
 ### Client‑Side Port Allocation APIs
 
@@ -463,6 +502,7 @@ client documentation.
 ### TCP_Server_Base
 
 - ``palloc`` / ``pfree``
+- ``create_bound_socket()``
 
 ### TCP_Client_Base
 
