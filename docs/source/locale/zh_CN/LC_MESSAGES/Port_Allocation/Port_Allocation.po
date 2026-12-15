@@ -755,6 +755,18 @@ msgstr ""
 "客户端使用相同的起始游标、候选顺序、步长以及包含边界的回扫（相对于其本地基址）。它会跳过已借出的端口和在本地地址上属于特权端口的端口，并在借出候选之前尝试在 "
 "``client_host`` 上执行 ``bind()``。探测套接字会关闭；它不会为调用者的套接字保留该端口。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 66799ae881d9485e9eefbf74554c5ba0
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges before registration. A "
+"client prefers the server's port as its base, but can register its range "
+"elsewhere without changing the remote ``client.port``."
+msgstr ""
+"- ``port`` – 下面公式中的本地范围基址（例如 65432）。对于手动服务器，这是构造器提供的首选基址；最终的 ``self.port`` "
+"可能在登记前被移动到已有范围之上。客户端优先使用服务器的端口作为其基址，但也可以在不改变远端 ``client.port`` 的情况下将范围登记到别处。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

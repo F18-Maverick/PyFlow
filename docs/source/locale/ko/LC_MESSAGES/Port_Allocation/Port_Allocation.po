@@ -786,6 +786,19 @@ msgstr ""
 "포트와 로컬 주소에서 권한이 필요한 포트를 건너뛰고, 후보를 대출하기 전에 ``client_host``에서 ``bind()``를 "
 "시도합니다. 프로브는 닫히며, 호출자의 소켓을 위해 해당 포트를 예약하지는 않습니다."
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 66799ae881d9485e9eefbf74554c5ba0
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges before registration. A "
+"client prefers the server's port as its base, but can register its range "
+"elsewhere without changing the remote ``client.port``."
+msgstr ""
+"- ``port`` – 아래 수식의 로컬 범위 기준입니다(예: 65432). 수동 서버에서는 생성자에서 지정한 선호 기준이며, 최종 "
+"``self.port``는 등록 전에 기록된 범위 위로 이동될 수 있습니다. 클라이언트는 서버의 포트를 선호 기준으로 사용하지만 원격 "
+"``client.port``를 변경하지 않고 범위를 다른 곳에 등록할 수도 있습니다."
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

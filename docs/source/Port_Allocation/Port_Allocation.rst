@@ -67,6 +67,9 @@ determined by three values. The server sets them at initialisation;
 the client receives the range count for each control connection:
 
 - ``port`` – the local range base in the formulas below (e.g., 65432).
+  On a manual server this is the preferred base from the constructor;
+  the final ``self.port`` may be moved above recorded ranges before
+  registration.
   A client prefers the server's port as its base, but can register its
   range elsewhere without changing the remote ``client.port``.
 - ``port_add_step`` – the step size for

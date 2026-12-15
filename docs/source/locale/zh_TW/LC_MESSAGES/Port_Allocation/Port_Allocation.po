@@ -756,6 +756,18 @@ msgstr ""
 "用戶端使用相同的起始游標、候選順序、步長以及包含邊界的回掃（相對於其本機基底）。它會跳過已借出的埠與在本機位址上屬於特權埠的埠，並在借出候選之前嘗試在 "
 "``client_host`` 上執行 ``bind()``。探測通訊端會關閉；它不會為呼叫者的通訊端保留該埠。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 66799ae881d9485e9eefbf74554c5ba0
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges before registration. A "
+"client prefers the server's port as its base, but can register its range "
+"elsewhere without changing the remote ``client.port``."
+msgstr ""
+"- ``port`` – 下面公式中的本機範圍基底（例如 65432）。對於手動伺服器，這是建構子提供的首選基底；最終的 ``self.port`` "
+"可能在登記前被移動到已有範圍之上。用戶端優先使用伺服器的埠作為其基底，但也可以在不改變遠端 ``client.port`` 的情況下將範圍登記到別處。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

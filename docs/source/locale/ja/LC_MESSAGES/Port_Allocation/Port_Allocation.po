@@ -789,6 +789,20 @@ msgstr ""
 "``client_host`` で ``bind()`` "
 "を試します。プローブは閉じられますが、呼び出し元のソケット用にポートを予約するものではありません。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 66799ae881d9485e9eefbf74554c5ba0
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges before registration. A "
+"client prefers the server's port as its base, but can register its range "
+"elsewhere without changing the remote ``client.port``."
+msgstr ""
+"- ``port`` – 下記の式におけるローカル範囲の基準（例: "
+"65432）。手動サーバーでは、これはコンストラクターで指定された優先基準であり、最終的な ``self.port`` "
+"は登録前に記録済みの範囲の上へ移動されることがあります。クライアントはサーバーのポートを優先的な基準として使用しますが、リモートの "
+"``client.port`` を変更せずに範囲を別の場所に登録することもできます。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

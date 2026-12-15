@@ -882,6 +882,22 @@ msgstr ""
 "``client_host``. Пробный сокет закрывается; он не резервирует порт для "
 "сокета вызывающего."
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 66799ae881d9485e9eefbf74554c5ba0
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges before registration. A "
+"client prefers the server's port as its base, but can register its range "
+"elsewhere without changing the remote ``client.port``."
+msgstr ""
+"- ``port`` – локальная база диапазона в формулах ниже (например, 65432). У "
+"ручного сервера это предпочтительная база из конструктора; итоговый "
+"``self.port`` может быть сдвинут выше записанных диапазонов перед "
+"регистрацией. Клиент предпочитает порт сервера в качестве базы, но может "
+"зарегистрировать диапазон в другом месте, не меняя удалённый "
+"``client.port``."
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "
