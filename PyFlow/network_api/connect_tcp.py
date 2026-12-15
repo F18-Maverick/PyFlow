@@ -3161,6 +3161,7 @@ class TCP_Server_Base:  # TCP server class
         self.running = False
         self._stopped = False  # a stop() before start_TCP_Server() must stick
         self._port_loan_condition = threading.Condition()
+        self._port_loan_scope = threading.local()
         self._port_range_released = False
         self._alloc_port(port_add_step, port_range_num)
         self.server_socket = None
@@ -4011,7 +4012,10 @@ class TCP_Server_Base:  # TCP server class
             PermissionError: If manual allocation has no unprivileged data
                 candidate left.
         """
-        skipped = set()
+        pending = getattr(self._port_loan_scope, "pending", None)
+        if pending is not None and pending.port is not None:
+            pending = None
+        skipped = set(pending.contested) if pending is not None else set()
         while True:
             with self._port_loan_condition:
                 if self._stopped:
@@ -4052,6 +4056,8 @@ class TCP_Server_Base:  # TCP server class
                         skipped.add(port)
                         continue
                     self.all_allocated_ports_list.append(port)
+                    if pending is not None:
+                        pending.port = port
                     return port
 
     def pfree(self, port):
@@ -4084,6 +4090,30 @@ class TCP_Server_Base:  # TCP server class
             stopped = self._stopped
         if stopped:
             self._free_port()
+
+    def create_bound_socket(self):
+        """Return an IPv4 socket bound on this server, not listening or connected."""
+        loan = _ServerPortLoan(self)
+        port = loan.acquire()
+        if port is None:
+            raise RuntimeError("No available port for bound socket")
+        sock = None
+        try:
+            sock = (
+                _LoanedClientSocket(loan) if loan.port is not None
+                else socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            )
+            bound = loan.bind_temporary(sock, port)
+            with self._port_loan_condition:
+                if bound is None or self._stopped:
+                    raise RuntimeError("No available port for bound socket")
+            return sock
+        except BaseException:
+            if sock is None:
+                loan.release()  # socket construction failed before ownership passed
+            else:
+                sock.close()
+            raise
 
     def _file_palloc(self, first, unavailable):
         """Select a candidate above the base without recording a loan.
@@ -8649,6 +8679,69 @@ class _ClientPortLoan:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((self.client.client_host, port))
         return port
+
+
+class _ServerPortLoan:
+    """One framework operation's actual manual loan on a Server."""
+
+    def __init__(self, server):
+        self.server = server
+        self.port = None
+        self.contested = set()
+
+    def acquire(self):
+        # Only the allocator's ledger insertion confers ownership. A hook that
+        # returns a fixed integer without borrowing must retain fixed-port behavior.
+        scope = self.server._port_loan_scope
+        previous = getattr(scope, "pending", None)
+        scope.pending = self
+        try:
+            port = self.server.palloc()
+        except BaseException:
+            self.release()
+            raise
+        finally:
+            scope.pending = previous
+        if self.port != port:
+            self.release()
+        return port
+
+    def release(self):
+        port, self.port = self.port, None
+        if port is not None:
+            self.server.pfree(port)
+
+    def bind_temporary(self, sock, port):
+        if self.port is not None:
+            return self.bind(sock)
+        if port is not None:
+            sock.bind((self.server.host, port))
+        return port
+
+    def bind(self, sock):
+        """Bind the actual socket in the server's range, reborrowing after a race."""
+        host = self.server.host
+        try:
+            while self.port is not None:
+                port = self.port
+                if (
+                    port >= _first_unprivileged_port(host)
+                    and _try_manual_bind(sock, host, port)
+                ):
+                    with self.server._port_loan_condition:
+                        if not self.server._stopped:
+                            return port
+                    break
+                self.contested.add(port)
+                self.release()
+                self.acquire()
+        except BaseException:
+            sock.close()
+            self.release()
+            raise
+        sock.close()
+        self.release()
+        return None
 
 
 class _LoanedClientSocket(socket.socket):
