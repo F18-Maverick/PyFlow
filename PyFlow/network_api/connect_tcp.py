@@ -3873,22 +3873,19 @@ class TCP_Server_Base:  # TCP server class
                 self._hand_alloc_port(port_add_step, port_range_num)
                 return
             self.server_num = self.server_port_info[len(self.server_port_info) - 1]["server_id"] + 1
-            auto_port_add = (
-                self.server_port_info[len(self.server_port_info) - 1]["max_port"]
-                + self.port_add_step * self.port_range_num
-                + 1
-            )
-            auto_port_minus = (
-                self.server_port_info[len(self.server_port_info) - 1]["min_port"]
-                - self.port_add_step * self.port_range_num
-                - 1
-            )
-            if self.port > auto_port_minus and self.port < auto_port_add:
-                self.port = auto_port_add
-            self.min_port = self.port - self.port_add_step * self.port_range_num
-            self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
+            radius = self.port_add_step * self.port_range_num
+            for entry in sorted(self.server_port_info, key=lambda entry: entry["min_port"]):
+                auto_port_add = entry["max_port"] + radius + 1
+                auto_port_minus = entry["min_port"] - radius - 1
+                if self.port >= auto_port_minus and self.port < auto_port_add:
+                    self.port = auto_port_add
+            self.min_port = self.port - radius
+            self.max_port = self.port + 1 + radius
             if self.min_port < 1 or self.max_port > 65535:
                 raise ValueError("manual port allocation range must stay within 1..65535")
+            self.add_latest_port = self.port + 1
+            self.minus_latest_port = self.port
+            self.all_allocated_ports_list = [self.port]
             each_server_info = {
                 "server_id": self.server_num,
                 "host": self.host,
