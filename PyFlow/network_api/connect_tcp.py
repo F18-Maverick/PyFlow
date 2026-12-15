@@ -3764,6 +3764,9 @@ class TCP_Server_Base:  # TCP server class
     def _alloc_port(self, port_add_step, port_range_num):
         """Reserve this server's port range under the cross-process lock.
 
+        A server with no complete compliant range releases the lock, waits, and
+        checks the registry and privilege floor again.
+
         No-op unless ``is_hand_alloc_port`` is True.
 
         Args:
@@ -3771,15 +3774,18 @@ class TCP_Server_Base:  # TCP server class
             port_range_num (int): Number of ports per step.
         """
         if self.is_hand_alloc_port == True:
-            while self._is_server_port_temp_info_file_locked():
+            while True:
+                while self._is_server_port_temp_info_file_locked():
+                    time.sleep(0.1)
+                self._server_port_temp_info_file_lock()
+                try:
+                    if self._hand_alloc_port(port_add_step, port_range_num):
+                        return
+                finally:
+                    # a failing allocation must not leave the lock behind: every
+                    # later instance would wait for it forever
+                    self._server_port_temp_info_file_unlock()
                 time.sleep(0.1)
-            self._server_port_temp_info_file_lock()
-            try:
-                self._hand_alloc_port(port_add_step, port_range_num)
-            finally:
-                # a failing allocation must not leave the lock behind: every
-                # later instance would wait for it forever
-                self._server_port_temp_info_file_unlock()
 
     def _free_port(self):
         """Release this server's reserved port range once it is idle.
@@ -3822,15 +3828,41 @@ class TCP_Server_Base:  # TCP server class
         if os.path.exists(self.server_port_lock_file):
             os.remove(self.server_port_lock_file)
 
+    def _compliant_server_port(self, radius, span):
+        """Return a base whose data candidates include an unprivileged port.
+
+        The caller has already validated the preferred range. None means no
+        complete range fits above the local privilege floor.
+        """
+        first = _first_unprivileged_port(self.host)
+        if self.max_port >= first:
+            return self.port
+        lowest = max(1, first - span)
+        if lowest + span > 65535:
+            return None
+        low = lowest
+        for entry in sorted(self.server_port_info, key=lambda entry: entry["min_port"]):
+            if low + span < entry["min_port"]:
+                break
+            low = max(low, entry["max_port"] + 1)
+        if low + span > 65535:
+            return None
+        return low + radius
+
     def _hand_alloc_port(self, port_add_step, port_range_num):
         """Allocate the next free server port range and record it on disk.
 
-        ``port`` is moved past the ranges already recorded by other servers, so the
-        instance ends up with a range of its own.
+        ``port`` is moved past the ranges already recorded by other servers and
+        past ranges whose data candidates are all privileged. The caller holds
+        the cross-process lock; False means no complete compliant range exists
+        yet and the caller must release the lock and retry.
 
         Args:
             port_add_step (int): Step between candidate ports.
             port_range_num (int): Number of ports per step.
+
+        Returns:
+            bool: True when this instance's range was recorded.
 
         Raises:
             ValueError: If the complete range falls outside ``1..65535``.
@@ -3852,10 +3884,22 @@ class TCP_Server_Base:  # TCP server class
         if os.path.exists(self.port_temp_info_path) == False:
             self.server_num = 0
             self.server_port_info = []
-            self.min_port = self.port - self.port_add_step * self.port_range_num
-            self.max_port = self.port + 1 + self.port_add_step * self.port_range_num
+            radius = self.port_add_step * self.port_range_num
+            span = 2 * radius + 1
+            self.min_port = self.port - radius
+            self.max_port = self.port + 1 + radius
             if self.min_port < 1 or self.max_port > 65535:
                 raise ValueError("manual port allocation range must stay within 1..65535")
+            compliant = self._compliant_server_port(radius, span)
+            if compliant is None:
+                return False
+            if compliant != self.port:
+                self.port = compliant
+                self.min_port = self.port - radius
+                self.max_port = self.port + 1 + radius
+                self.add_latest_port = self.port + 1
+                self.minus_latest_port = self.port
+                self.all_allocated_ports_list = [self.port]
             each_server_info = {
                 "server_id": self.server_num,
                 "host": self.host,
@@ -3880,10 +3924,10 @@ class TCP_Server_Base:  # TCP server class
             ]
             if not self.server_port_info:  # nobody holds a range: start over
                 os.remove(self.port_temp_info_path)
-                self._hand_alloc_port(port_add_step, port_range_num)
-                return
+                return self._hand_alloc_port(port_add_step, port_range_num)
             self.server_num = self.server_port_info[len(self.server_port_info) - 1]["server_id"] + 1
             radius = self.port_add_step * self.port_range_num
+            span = 2 * radius + 1
             for entry in sorted(self.server_port_info, key=lambda entry: entry["min_port"]):
                 auto_port_add = entry["max_port"] + radius + 1
                 auto_port_minus = entry["min_port"] - radius - 1
@@ -3893,6 +3937,13 @@ class TCP_Server_Base:  # TCP server class
             self.max_port = self.port + 1 + radius
             if self.min_port < 1 or self.max_port > 65535:
                 raise ValueError("manual port allocation range must stay within 1..65535")
+            compliant = self._compliant_server_port(radius, span)
+            if compliant is None:
+                return False
+            if compliant != self.port:
+                self.port = compliant
+                self.min_port = self.port - radius
+                self.max_port = self.port + 1 + radius
             self.add_latest_port = self.port + 1
             self.minus_latest_port = self.port
             self.all_allocated_ports_list = [self.port]
@@ -3913,6 +3964,7 @@ class TCP_Server_Base:  # TCP server class
             self._server_port_record = each_server_info.copy()
             with open(self.port_temp_info_path, "w", encoding="utf-8") as f:
                 f.write(str(self.server_port_info))
+        return True
 
     def _hand_free_port(self):
         """Drop this server's original entry from the on-disk port range record."""
