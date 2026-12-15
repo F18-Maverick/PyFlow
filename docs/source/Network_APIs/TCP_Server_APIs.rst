@@ -141,6 +141,18 @@ All parameters have default values:
 - ``is_enable_real_time_network_speed``: Default is ``True``
   (``False`` measures no speed; every speed value is ``None``)
 
+Manual mode applies additional validity rules at construction.
+``max_clients`` must satisfy ``0 < max_clients <= port_range_num`` and
+``port_add_step`` must be positive. The complete range
+``[port - port_add_step * port_range_num, port + 1 + port_add_step *
+port_range_num]`` must remain within ``1..65535``, including after the
+server moves its base to avoid a recorded range; both endpoints are
+allowed. An invalid manual configuration raises ``ValueError`` before a
+new range is recorded, leaves no lock file, and does not modify valid
+existing registrations. The range is not clipped and the server does not
+fall back to automatic mode. Automatic mode is not subject to these
+checks.
+
 The TCP Server Setup API will initialize all the necessary 
 parameters and resources for the TCP server.
 

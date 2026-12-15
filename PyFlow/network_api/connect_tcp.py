@@ -3007,7 +3007,8 @@ class TCP_Server_Base:  # TCP server class
             max_clients (int): Maximum concurrent clients in thread mode. In both
                 I/O modes, manual port allocation uses it to divide the range.
                 Defaults to 10.
-            port_add_step (int): Step between candidate ports. Defaults to 1.
+            port_add_step (int): Step between candidate ports; it must be positive
+                in manual mode. Defaults to 1.
             port_range_num (int): Number of ports per step. Defaults to 100.
             max_file_transfer_thread_num (int): Concurrent file transfers allowed.
                 Defaults to 10.
@@ -3054,7 +3055,10 @@ class TCP_Server_Base:  # TCP server class
 
         Raises:
             ValueError: If manual port allocation is enabled and the counts do
-                not satisfy ``0 < max_clients <= port_range_num``.
+                not satisfy ``0 < max_clients <= port_range_num``, the step is
+                not positive, or the complete range, including after it is
+                moved to avoid a recorded range, falls outside ``1..65535``.
+                Both endpoints are accepted.
             OSError: If the ``.Flow`` directories or ``decode_command_table.json``
                 cannot be created or read.
         """
@@ -3818,6 +3822,7 @@ class TCP_Server_Base:  # TCP server class
             port_range_num (int): Number of ports per step.
 
         Raises:
+            ValueError: If the complete range falls outside ``1..65535``.
             OSError: If the server port info file cannot be read or written.
         """
         self.port_temp_info_path = os.path.join(self.project_temp_info_dir, "server_port_info.log")

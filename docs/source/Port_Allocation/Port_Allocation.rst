@@ -87,6 +87,17 @@ the allocatable ports range from ``65432 - 100 = 65332``
 up to
 ``65432 + 1 + 100 = 65533``.
 
+For a manual server, ``max_clients`` must satisfy
+``0 < max_clients <= port_range_num`` and ``port_add_step`` must be
+positive. The complete interval from ``min_port`` to ``max_port`` must
+stay within ``1..65535``; both endpoints are allowed. The server checks
+the configured range and again the range it will record after moving
+its base to avoid a recorded range. An invalid configuration raises
+``ValueError`` during initialisation: the range is not truncated, the
+server does not fall back to automatic mode, and it does not write a new
+registration or leave its lock file behind. Existing valid registrations
+are not rewritten. Automatic mode is not subject to these checks.
+
 Two independent allocation “directions” are maintained. On the server:
 
 - **Additive allocation** – the cursor starts at ``port+1``
