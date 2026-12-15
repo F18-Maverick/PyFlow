@@ -7,7 +7,19 @@ from pathlib import Path
 
 import pytest
 
+from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Server_Base
+
+
+class _DummyControlSocket:
+    def fileno(self):
+        return -1
+
+    def shutdown(self, how):
+        pass
+
+    def close(self):
+        pass
 
 
 def _manual_server(port, **overrides):
@@ -214,3 +226,290 @@ def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
     for port in held + results:
         server.pfree(port)
     assert server.all_allocated_ports_list == [server.port]
+
+
+def _install_palloc_failure(monkeypatch, server, failure):
+    if failure == "cancelled":
+        monkeypatch.setattr(server, "palloc", lambda: None)
+        return
+
+    def deny():
+        raise PermissionError("manual port range contains only privileged ports")
+
+    monkeypatch.setattr(server, "palloc", deny)
+
+
+def _port_wait(handshakes, port=40000):
+    def wait(handshake, timeout):
+        handshakes.append(handshake)
+        result = ("port", handshake["key"][1], port, "plain")
+        handshake["result"] = result
+        return result
+
+    return wait
+
+
+def _completed_relay(server):
+    forwarder = _DummyControlSocket()
+    originator = ("127.0.0.1", 53000)
+    target = ("127.0.0.1", 53001)
+    fid = 7
+    server.clients[originator] = {"socket": forwarder}
+    server._fid_routes[fid] = {
+        "originator": originator,
+        "targets": {target: 8},
+        "completed": {target},
+    }
+    return forwarder, originator, target, fid
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_receive_file_start_cancels_on_borrow_failure(make_server, monkeypatch, failure):
+    server = make_server(35509)
+    _install_palloc_failure(monkeypatch, server, failure)
+    calls = []
+    monkeypatch.setattr(
+        server, "file_transfer_mode_recv", lambda *args, **kwargs: calls.append("recv")
+    )
+    monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
+    server.file_transfer_server_recv_server_start("127.0.0.1:1", object(), "/file payload")
+    assert calls == []
+
+
+@pytest.mark.parametrize("port", [0, 40000])
+def test_receive_file_start_preserves_os_and_fixed_port(make_server, monkeypatch, port):
+    server = make_server(35509)
+    calls = []
+    monkeypatch.setattr(server, "palloc", lambda: port)
+    monkeypatch.setattr(
+        server, "file_transfer_mode_recv", lambda *args, **kwargs: calls.append(("recv", args[1]))
+    )
+    monkeypatch.setattr(server, "pfree", lambda value: calls.append(("pfree", value)))
+    server.file_transfer_server_recv_server_start("127.0.0.1:1", object(), "/file payload")
+    assert calls == [("recv", port), ("pfree", port)]
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_crypto_push_cancels_on_borrow_failure(make_server, monkeypatch, failure):
+    server = make_server(35509)
+    _install_palloc_failure(monkeypatch, server, failure)
+    handshakes = []
+    calls = []
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(
+        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args))
+    )
+    monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
+    client_socket = object()
+    assert server._crypto_push_pub_to_client(client_socket, ("127.0.0.1", 50000)) is False
+    assert calls == []
+    assert client_socket not in server._crypto_push_active
+    control, fid = handshakes[0]["key"]
+    assert server._transfer_handshakes.pending(control, fid) is None
+    assert server._transfer_handshakes.occupied(control, fid) is False
+
+
+@pytest.mark.parametrize("port", [0, 40000])
+def test_crypto_push_preserves_os_and_fixed_port(make_server, monkeypatch, port):
+    server = make_server(35509)
+    handshakes = []
+    calls = []
+    monkeypatch.setattr(server, "palloc", lambda: port)
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(
+        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args[3]))
+    )
+    monkeypatch.setattr(server, "pfree", lambda value: calls.append(("pfree", value)))
+    assert server._crypto_push_pub_to_client(object(), ("127.0.0.1", 50000)) is True
+    assert calls == [("transfer", port), ("pfree", port)]
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_send_file_cancels_on_borrow_failure(make_server, monkeypatch, failure):
+    server = make_server(35509)
+    _install_palloc_failure(monkeypatch, server, failure)
+    client_address = ("127.0.0.1", 50000)
+    server.clients[client_address] = {"socket": _DummyControlSocket()}
+    handshakes = []
+    calls = []
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(
+        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args))
+    )
+    monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
+    message = f'/file "payload.bin" "({client_address[0]!r}, {client_address[1]})"'
+    assert server.file_transfer_server_recv_client_start(message, None) is False
+    assert calls == []
+    control, fid = handshakes[0]["key"]
+    assert server._transfer_handshakes.pending(control, fid) is None
+    assert server._transfer_handshakes.occupied(control, fid) is False
+    assert (client_address, fid) not in server._resume_sends
+
+
+@pytest.mark.parametrize("port", [0, 40000])
+def test_send_file_preserves_os_and_fixed_port(make_server, monkeypatch, port):
+    server = make_server(35509)
+    client_address = ("127.0.0.1", 50000)
+    server.clients[client_address] = {"socket": _DummyControlSocket()}
+    handshakes = []
+    calls = []
+    monkeypatch.setattr(server, "palloc", lambda: port)
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(
+        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args[3]))
+    )
+    monkeypatch.setattr(server, "pfree", lambda value: calls.append(("pfree", value)))
+    message = f'/file "payload.bin" "({client_address[0]!r}, {client_address[1]})"'
+    assert server.file_transfer_server_recv_client_start(message, None) is None
+    assert calls == [("transfer", port), ("pfree", port)]
+
+
+def _resume_server(make_server, monkeypatch):
+    server = make_server(35509)
+    peer = ("127.0.0.1", 50000)
+    control_socket = _DummyControlSocket()
+    fid = 17
+    server.clients[peer] = {"socket": control_socket}
+    server.file_upload_progress[(peer, fid)] = [0, 100, None, "payload.bin", peer]
+    handshakes = []
+    calls = []
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(
+        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args))
+    )
+    monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
+
+    def run(instance, key, target, send, *, control_socket, forward=False):  # noqa: PLR0913
+        with connect_tcp_module._sending_transfer(
+            instance, key, control_socket=control_socket
+        ):
+            entry = instance.file_upload_progress.get(key)
+            if entry is not None:
+                send(entry)
+        return True
+
+    monkeypatch.setattr(connect_tcp_module, "_start_resume_send", run)
+    return server, peer, control_socket, fid, handshakes, calls
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_resume_send_cancels_on_borrow_failure(make_server, monkeypatch, failure):
+    server, peer, control_socket, fid, handshakes, calls = _resume_server(
+        make_server, monkeypatch
+    )
+    _install_palloc_failure(monkeypatch, server, failure)
+    assert server._resume_on_socket(peer, fid, 0, control_socket) is True
+    assert calls == []
+    control, handshake_fid = handshakes[0]["key"]
+    assert server._transfer_handshakes.pending(control, handshake_fid) is None
+    assert server._transfer_handshakes.occupied(control, handshake_fid) is False
+    assert (peer, fid) not in server._resume_sends
+
+
+@pytest.mark.parametrize("port", [0, 40000])
+def test_resume_send_preserves_os_and_fixed_port(make_server, monkeypatch, port):
+    server, peer, control_socket, fid, _handshakes, calls = _resume_server(
+        make_server, monkeypatch
+    )
+    monkeypatch.setattr(server, "palloc", lambda: port)
+    monkeypatch.setattr(
+        server,
+        "file_transfer_mode",
+        lambda *args, **kwargs: calls.append(("transfer", args[3])),
+    )
+    assert server._resume_on_socket(peer, fid, 0, control_socket) is True
+    assert calls == [("transfer", port), ("pfree", port)]
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_forward_relay_cancels_on_borrow_failure(make_server, monkeypatch, failure):
+    server = make_server(35509)
+    _install_palloc_failure(monkeypatch, server, failure)
+    forwarder, originator, target, fid = _completed_relay(server)
+    errors = []
+    binds = []
+    announcements = []
+    pfree_calls = []
+    monkeypatch.setattr(
+        server,
+        "_forward_notify_error",
+        lambda sock, message, relay_fid: errors.append(message),
+    )
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        connect_tcp_module,
+        "_bind_local_port_with_fallback",
+        lambda *args, **kwargs: binds.append(args) or 0,
+    )
+    monkeypatch.setattr(
+        connect_tcp_module,
+        "_transfer_port_announcement",
+        lambda *args, **kwargs: announcements.append(args) or "announce",
+    )
+    monkeypatch.setattr(server, "pfree", pfree_calls.append)
+    server._forward_relay(
+        forwarder,
+        originator,
+        "file",
+        "",
+        "payload.bin",
+        [target],
+        upstream_fid=fid,
+        resume_requested=True,
+    )
+    assert binds == []
+    assert announcements == []
+    assert pfree_calls == []
+    assert errors
+    assert fid not in server._receive_transfers
+    assert (target, 8) not in server._forward_relays
+
+
+@pytest.mark.parametrize("port", [0, 40000])
+def test_forward_relay_preserves_os_and_fixed_port(make_server, monkeypatch, port):
+    server = make_server(35509)
+    forwarder, originator, target, fid = _completed_relay(server)
+    monkeypatch.setattr(server, "palloc", lambda: port)
+    binds = []
+    errors = []
+    announcements = []
+    pfree_calls = []
+
+    def stop_after_bind(sock, local_address, log, label):
+        binds.append(local_address[1])
+        raise RuntimeError("stop after bind")
+
+    monkeypatch.setattr(connect_tcp_module, "_bind_local_port_with_fallback", stop_after_bind)
+    monkeypatch.setattr(
+        connect_tcp_module,
+        "_transfer_port_announcement",
+        lambda *args, **kwargs: announcements.append(args) or "announce",
+    )
+    monkeypatch.setattr(
+        server,
+        "_forward_notify_error",
+        lambda sock, message, relay_fid: errors.append(message),
+    )
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server, "pfree", pfree_calls.append)
+    server._forward_relay(
+        forwarder,
+        originator,
+        "file",
+        "",
+        "payload.bin",
+        [target],
+        upstream_fid=fid,
+        resume_requested=True,
+    )
+    assert binds == [port]
+    assert announcements == []
+    assert pfree_calls == [port]
+    assert errors
+    assert fid not in server._receive_transfers
+    assert (target, 8) not in server._forward_relays

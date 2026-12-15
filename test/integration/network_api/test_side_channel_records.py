@@ -173,3 +173,55 @@ def test_temporary_listener_returns_its_reachable_port(pair, endpoint, requested
         stop.set()
         thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_temporary_server_borrow_failure_creates_no_socket(pair, monkeypatch, failure):
+    server, _, _ = pair
+    if failure == "cancelled":
+        monkeypatch.setattr(server, "palloc", lambda: None)
+        expected = RuntimeError
+    else:
+        def deny():
+            raise PermissionError("manual port range contains only privileged ports")
+
+        monkeypatch.setattr(server, "palloc", deny)
+        expected = PermissionError
+    created = []
+    pfree_calls = []
+
+    def reject_socket(*args, **kwargs):
+        created.append(True)
+        raise AssertionError("temporary listener socket was created")
+
+    monkeypatch.setattr(socket, "socket", reject_socket)
+    monkeypatch.setattr(server, "pfree", pfree_calls.append)
+    with pytest.raises(expected):
+        server.create_temporary_server(lambda conn, addr: None)
+    assert created == []
+    assert pfree_calls == []
+
+
+@pytest.mark.parametrize("requested", [0, "fixed"])
+def test_temporary_server_explicit_port_skips_allocator(pair, monkeypatch, requested):
+    server, _, _ = pair
+    called = []
+
+    def unexpected():
+        called.append(True)
+        return 12345
+
+    monkeypatch.setattr(server, "palloc", unexpected)
+    port = free_port() if requested == "fixed" else 0
+    bound, thread, stop = server.create_temporary_server(
+        lambda conn, addr: conn.close(), port=port
+    )
+    try:
+        assert bound > 0
+        assert called == []
+        if requested == "fixed":
+            assert bound == port
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
