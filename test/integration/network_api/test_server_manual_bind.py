@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import background_call, free_port, server_ready
+from helpers import background_call, free_port, server_ready, wait_until
 
 from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Server_Base
@@ -37,6 +37,24 @@ def _manual_server(port, **overrides):
     }
     options.update(overrides)
     return TCP_Server_Base(**options)
+
+
+def _bind_free_pair():
+    for _ in range(128):
+        high = free_port()
+        if high < 200:
+            continue
+        low_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        high_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            low_sock.bind(("127.0.0.1", high - 1))
+            high_sock.bind(("127.0.0.1", high))
+        except OSError:
+            low_sock.close()
+            high_sock.close()
+            continue
+        return high, low_sock, high_sock
+    raise RuntimeError("could not find two consecutive free loopback ports")
 
 
 @pytest.fixture
@@ -73,6 +91,18 @@ def _assert_registration(server, port, min_port, max_port):
         max_port,
     )
     return rows
+
+
+def _observe_loan_waits(server, monkeypatch):
+    waiting = threading.Event()
+    real_wait = server._port_loan_condition.wait
+
+    def observe_wait(timeout=None):
+        waiting.set()
+        return real_wait(timeout)
+
+    monkeypatch.setattr(server._port_loan_condition, "wait", observe_wait)
+    return waiting
 
 
 def test_registration_uses_final_base_for_disk_and_memory(make_server):
@@ -570,18 +600,19 @@ def test_stop_wakes_port_waiters(make_server, monkeypatch):
     assert not record.exists()
 
 
-def test_palloc_winning_delivery_survives_stop(make_server, monkeypatch):
+def test_palloc_winning_delivery_survives_stop(make_server):
     server = make_server(35509)
     entered = threading.Event()
     release = threading.Event()
-    original = server._file_palloc
 
-    def slow_file_palloc():
-        entered.set()
-        assert release.wait(2.0)
-        return original()
+    class BlockingLoanTable(list):
+        def append(self, value):
+            super().append(value)
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(2.0)
 
-    monkeypatch.setattr(server, "_file_palloc", slow_file_palloc)
+    server.all_allocated_ports_list = BlockingLoanTable(server.all_allocated_ports_list)
     pending = background_call(server.palloc)
     assert entered.wait(2.0)
     stopping = background_call(server.stop)
@@ -820,3 +851,284 @@ def test_relocated_range_starts_listening_on_final_loopback_port(make_server, mo
         server.stop()
         thread.join(timeout=5.0)
     assert not thread.is_alive()
+
+
+def test_mixed_range_borrows_only_the_unprivileged_candidate(make_server, monkeypatch):
+    high = free_port()
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: high)
+    server = make_server(high - 3, max_clients=1, port_range_num=2)
+    _assert_registration(server, high - 3, high - 5, high)
+    first = server.palloc()
+    assert first == high
+    second = None
+    pending = None
+    try:
+        waiting = _observe_loan_waits(server, monkeypatch)
+        pending = background_call(server.palloc)
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        assert server.port == high - 3
+        server.pfree(first)
+        second = pending.result(timeout=2.0)
+        assert second == high
+    finally:
+        if first in server.all_allocated_ports_list:
+            server.pfree(first)
+        if second is not None and second in server.all_allocated_ports_list:
+            server.pfree(second)
+
+
+def test_trial_bind_skips_an_occupied_preferred_candidate(make_server, monkeypatch):
+    high, low_sock, high_sock = _bind_free_pair()
+    high_sock.close()
+    try:
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: high - 1
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        _assert_registration(server, high - 3, high - 5, high)
+        attempts = []
+        original_bind = connect_tcp_module._try_manual_bind
+
+        def record_bind(sock, host, port):
+            attempts.append((port, sock))
+            return original_bind(sock, host, port)
+
+        monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", record_bind)
+        port = server.palloc()
+        try:
+            assert port == high
+            assert [attempt[0] for attempt in attempts] == [high - 1, high]
+            assert all(sock.fileno() == -1 for _, sock in attempts)
+        finally:
+            server.pfree(port)
+    finally:
+        low_sock.close()
+        high_sock.close()
+
+
+def test_trial_bind_waits_until_an_occupied_candidate_is_released(
+    make_server, monkeypatch
+):
+    high, low_sock, high_sock = _bind_free_pair()
+    try:
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: high - 1
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        _assert_registration(server, high - 3, high - 5, high)
+        waiting = _observe_loan_waits(server, monkeypatch)
+        pending = background_call(server.palloc)
+        port = None
+        try:
+            assert waiting.wait(2.0)
+            assert not pending.done()
+            assert server.port == high - 3
+            high_sock.close()
+            port = pending.result(timeout=2.0)
+            assert port == high
+        finally:
+            low_sock.close()
+            high_sock.close()
+            if port is None:
+                try:
+                    port = pending.result(timeout=2.0)
+                except Exception:
+                    port = None
+            if port is not None and port in server.all_allocated_ports_list:
+                server.pfree(port)
+    finally:
+        low_sock.close()
+        high_sock.close()
+
+
+def test_trial_bind_does_not_block_a_return(make_server, monkeypatch):
+    high, low_sock, high_sock = _bind_free_pair()
+    low_sock.close()
+    high_sock.close()
+    try:
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: high - 1
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        first = server.palloc()
+        assert first == high - 1
+        original_bind = connect_tcp_module._try_manual_bind
+        entered = threading.Event()
+        release = threading.Event()
+        attempts = []
+
+        def slow_bind(sock, host, port):
+            result = original_bind(sock, host, port)
+            attempts.append((port, sock))
+            entered.set()
+            assert release.wait(2.0)
+            return result
+
+        monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", slow_bind)
+        pending = background_call(server.palloc)
+        second = None
+        try:
+            assert entered.wait(2.0)
+            returned = background_call(server.pfree, first)
+            returned.result(timeout=2.0)
+            assert not pending.done()
+            release.set()
+            second = pending.result(timeout=2.0)
+            assert attempts and attempts[0][0] == high
+            assert attempts[0][1].fileno() == -1
+        finally:
+            release.set()
+            if second is None and not pending.done():
+                try:
+                    second = pending.result(timeout=2.0)
+                except Exception:
+                    second = None
+            if first in server.all_allocated_ports_list:
+                server.pfree(first)
+            if second is not None and second in server.all_allocated_ports_list:
+                server.pfree(second)
+    finally:
+        low_sock.close()
+        high_sock.close()
+
+
+def test_stop_during_trial_bind_cancels_the_borrow(make_server, monkeypatch):
+    high = free_port()
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: high)
+    server = make_server(high - 3, max_clients=1, port_range_num=2)
+    original_bind = connect_tcp_module._try_manual_bind
+    entered = threading.Event()
+    release = threading.Event()
+    attempts = []
+
+    def slow_bind(sock, host, port):
+        result = original_bind(sock, host, port)
+        attempts.append((port, sock))
+        entered.set()
+        assert release.wait(2.0)
+        return result
+
+    monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", slow_bind)
+    pending = background_call(server.palloc)
+    try:
+        assert entered.wait(2.0)
+        server.stop()
+        assert not pending.done()
+        release.set()
+        assert pending.result(timeout=2.0) is None
+    finally:
+        release.set()
+        try:
+            if not pending.done():
+                pending.result(timeout=2.0)
+        except Exception:
+            pass
+        server.stop()
+    assert attempts and attempts[0][0] == high
+    assert attempts[0][1].fileno() == -1
+    assert not Path(server.port_temp_info_path).exists()
+
+
+def test_concurrent_trial_binds_share_one_candidate(make_server, monkeypatch):
+    high = free_port()
+    monkeypatch.setattr(connect_tcp_module, "_first_unprivileged_port", lambda host: high)
+    server = make_server(high - 3, max_clients=1, port_range_num=2)
+    waiting = _observe_loan_waits(server, monkeypatch)
+    original_bind = connect_tcp_module._try_manual_bind
+    barrier = threading.Barrier(2, timeout=2.0)
+    attempts = []
+    coordination = threading.Lock()
+    calls = [0]
+
+    def coordinated_bind(sock, host, port):
+        result = original_bind(sock, host, port)
+        with coordination:
+            attempts.append((port, sock))
+            calls[0] += 1
+            first_wave = calls[0] <= 2
+        if first_wave:
+            barrier.wait()
+        return result
+
+    monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", coordinated_bind)
+    pending = [background_call(server.palloc), background_call(server.palloc)]
+    try:
+        assert waiting.wait(2.0)
+        assert wait_until(
+            lambda: pending[0].done() != pending[1].done(), timeout=2.0
+        )
+        winner, loser = (
+            (pending[0], pending[1]) if pending[0].done() else (pending[1], pending[0])
+        )
+        assert winner.result(timeout=2.0) == high
+        assert server.all_allocated_ports_list.count(high) == 1
+        assert len(attempts) == 2
+        assert [port for port, _ in attempts] == [high, high]
+        server.pfree(high)
+        final = loser.result(timeout=2.0)
+        assert final == high
+        assert len(attempts) == 3
+        assert all(sock.fileno() == -1 for _, sock in attempts)
+    finally:
+        if high in server.all_allocated_ports_list:
+            server.pfree(high)
+        for future in pending:
+            if not future.done():
+                try:
+                    future.result(timeout=2.0)
+                except Exception:
+                    pass
+        if high in server.all_allocated_ports_list:
+            server.pfree(high)
+
+
+def test_running_all_privileged_range_rejects_but_keeps_loans(
+    make_server, monkeypatch
+):
+    high, low_sock, high_sock = _bind_free_pair()
+    low_sock.close()
+    high_sock.close()
+    try:
+        floor = [high - 1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        _assert_registration(server, high - 3, high - 5, high)
+        first = server.palloc()
+        second = server.palloc()
+        assert (first, second) == (high - 1, high)
+        record = Path(server.port_temp_info_path)
+        before = record.read_bytes()
+        waiting = _observe_loan_waits(server, monkeypatch)
+        pending = background_call(server.palloc)
+        replacement = None
+        try:
+            assert waiting.wait(2.0)
+            assert not pending.done()
+            floor[0] = high + 1
+            with pytest.raises(PermissionError):
+                server.palloc()
+            with pytest.raises(PermissionError):
+                pending.result(timeout=2.0)
+            assert not server._stopped
+            assert server.port == high - 3
+            assert record.read_bytes() == before
+            assert first in server.all_allocated_ports_list
+            assert second in server.all_allocated_ports_list
+            floor[0] = high - 1
+            server.pfree(first)
+            replacement = server.palloc()
+            assert replacement == first
+        finally:
+            floor[0] = high - 1
+            if first in server.all_allocated_ports_list:
+                server.pfree(first)
+            if second in server.all_allocated_ports_list:
+                server.pfree(second)
+            if replacement is not None and replacement in server.all_allocated_ports_list:
+                server.pfree(replacement)
+    finally:
+        low_sock.close()
+        high_sock.close()

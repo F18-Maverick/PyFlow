@@ -22,6 +22,7 @@ from helpers import (
     wait_until,
 )
 
+from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 
 HOST = "127.0.0.1"
@@ -753,5 +754,72 @@ def test_server_stop_from_custom_worker_retains_range_until_loan_return(tmp_path
         server.pfree(loan)
         assert not record.exists()
     finally:
+        client.close()
+        _stop_server(server, server_thread)
+
+
+@pytest.mark.parametrize("async_io", [False, True], ids=["thread", "asyncio"])
+def test_running_all_privileged_range_keeps_control_and_listener(
+    tmp_path, monkeypatch, async_io
+):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=2,
+        port_range_num=2,
+        is_asynic_clients_io=async_io,
+    )
+    client = _client(tmp_path, "client", server.port)
+    received_from_client = Queue()
+    received_from_server = Queue()
+    server.register_command(
+        "/privilege_ping",
+        lambda _sock, _address, command: received_from_client.put(command),
+        "server",
+    )
+    client.register_command(
+        "/privilege_marker",
+        lambda _sock, _address, command: received_from_server.put(command),
+        "server",
+    )
+    loan = replacement = None
+    try:
+        assert client.connect()
+        assert wait_until(lambda: _peer_on(server, client) is not None)
+        peer = _peer_on(server, client)
+        loan = server.palloc()
+        assert isinstance(loan, int) and loan > 0
+        record = Path(server.port_temp_info_path)
+        before = record.read_bytes()
+        floor = [1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        floor[0] = server.max_port + 1
+        with pytest.raises(PermissionError):
+            server.palloc()
+        assert server.running and not server._stopped
+        assert loan in server.all_allocated_ports_list
+        assert record.read_bytes() == before
+        assert client.send_message(client.client_socket, "/privilege_ping")
+        assert received_from_client.get(timeout=WAIT) == "/privilege_ping"
+        assert server.send_message(
+            server.clients[peer]["socket"], "/privilege_marker"
+        )
+        assert received_from_server.get(timeout=WAIT) == "/privilege_marker"
+        with socket.create_connection((HOST, server.port), timeout=WAIT):
+            pass
+        floor[0] = 1
+        server.pfree(loan)
+        replacement = server.palloc()
+        assert isinstance(replacement, int) and replacement > 0
+        server.pfree(replacement)
+        replacement = None
+    finally:
+        if replacement is not None:
+            server.pfree(replacement)
+        if loan is not None and loan in server.all_allocated_ports_list:
+            server.pfree(loan)
         client.close()
         _stop_server(server, server_thread)
