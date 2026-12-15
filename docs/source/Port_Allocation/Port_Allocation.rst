@@ -295,11 +295,14 @@ registers after accepting a numeric range announcement. Both use the persistent 
   a killed instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
-Stopping a server removes its range entry. A client registration belongs to
-the control socket that obtained it. Disconnecting or replacing that socket
-stops new loans and removes its row immediately **only if no ports are out**.
-If a second client then reuses the ID, a
-late ``close()`` on the first client leaves the second client's row intact.
+Stopping a server is terminal for its manual range. A stop with no outstanding
+loans removes its row; otherwise the row remains until the last outstanding loan
+is returned, and the main listening-port reservation does not count as a loan.
+A repeated stop cannot remove the row early or delete another instance's row.
+A client registration belongs to the control socket that obtained it.
+Disconnecting or replacing that socket stops new loans and removes its row
+immediately **only if no ports are out**. If a second client then reuses the ID,
+a late ``close()`` on the first client leaves the second client's row intact.
 When no entries remain, the log file is deleted.
 
 Repeating a range announcement does not replace the registration. A delayed
@@ -374,6 +377,12 @@ number, an unborrowed number or a number already returned is
 ignored. Return each concrete loan once on the same server;
 after the number is lent again, a second ``pfree`` with the
 old number would release the new loan.
+
+After the server stops, waiting and later ``palloc()`` calls return ``None`` in
+both automatic and manual mode, and a stopped instance cannot restart.
+Outstanding manual loans can still be returned with ``pfree(port)``; the last
+valid return removes the retained range registration. A single
+control-connection disconnect is not a stop.
 
 The former additive ``file_palloc`` / ``file_pfree`` and subtractive
 ``spy_palloc`` / ``spy_pfree`` helpers are no longer public. Use ``palloc()``

@@ -221,8 +221,13 @@ the function `stop`. And the stop function has been defined as:
 
 `stop()` is terminal for the server instance. It disables listener delivery, shuts
 down and closes accepted control sockets and the listening socket, wakes the
-asyncio accept loop when used, retires session-owned transfer resources, releases
-the manually allocated server range, and persists interrupted transfer progress.
+asyncio accept loop when used, wakes callers waiting for a port, makes `palloc()`
+return ``None`` in both allocation modes, retires session-owned transfer resources,
+and persists interrupted transfer progress. File, public-key and relay work that
+is waiting for a local port receives ``None`` and cancels instead of binding port
+``0``. The manually allocated range is released at stop only when no manual loans
+remain; otherwise the last valid `pfree` releases it. The instance cannot restart,
+and a single control-connection disconnect is not a stop.
 
 The custom-command executor then rejects new submissions and wakes callers waiting
 for capacity. Queued futures are cancelled. An external `stop()` waits without a
@@ -940,6 +945,11 @@ if no port can be allocated. If the bind port is ``0`` (explicitly or via
 the connected socket, the receiver thread and an event whose ``set()`` ends
 that thread.
 
+Both temporary entry points raise ``RuntimeError`` after `stop()`, even when
+an explicit port is supplied. A temporary listener or client already returned
+to its holder is not closed by `stop()`; the holder stops it through its event
+or closes the socket. `stop()` does not wait for unrelated extensions.
+
 .. _tcp-server-console-commands:
 
 TCP Server console commands
@@ -1161,11 +1171,13 @@ the port allocation mode, because an allocation mode
 detector is already implemented in this method. In
 manual mode it never returns the main listening port
 or a port already lent by this server, and it waits for
-a valid return while every candidate is lent.
+a valid return while every candidate is lent. After
+`stop()` it returns ``None`` in both allocation modes.
 The former ``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree``
 (subtractive) methods are no longer public; use ``palloc()`` and ``pfree(port)``
 instead. The server itself reserves and releases its range in the persistent
-log at setup and stop (no-ops in automatic mode). Do not call the old
+log; a range with outstanding manual loans remains registered after `stop()`
+until the last loan is returned (automatic mode is a no-op). Do not call the old
 ``alloc_port``/``free_port`` or ``hand_alloc_port``/``hand_free_port`` helpers.
 
 The `pfree` method allows you to free a port. Like the
@@ -1176,7 +1188,9 @@ cursor for its direction. Returning the main port, ``0``,
 an out-of-range number, an unborrowed number or a number
 already returned is ignored. Return each concrete loan once;
 after the number is lent again, a second ``pfree`` with the
-old number would release the new loan.
+old number would release the new loan. After `stop()` a valid return still
+releases an outstanding loan, and the last valid return releases the retained
+range registration.
 
 And there are the main functions for you to call, 
 and for more information about the port allocation 

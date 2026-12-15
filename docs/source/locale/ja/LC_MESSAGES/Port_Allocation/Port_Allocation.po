@@ -803,6 +803,36 @@ msgstr ""
 "は登録前に記録済みの範囲の上へ移動されることがあります。クライアントはサーバーのポートを優先的な基準として使用しますが、リモートの "
 "``client.port`` を変更せずに範囲を別の場所に登録することもできます。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"サーバーを停止すると、その手動範囲は終了します。未返却の貸出がない場合、停止によってその行が削除されます。それ以外の場合、行は最後の未返却貸出が返却されるまで残り、メイン待受ポートの予約は貸出として数えられません。繰り返しの停止によって行が早く削除されたり、別のインスタンスの行が削除されたりすることはありません。クライアント登録はそれを取得した制御ソケットに属します。そのソケットを切断または置き換えると新しい貸出が停止し、**貸出中のポートがない場合に限り**その行が直ちに削除されます。その後、2 "
+"つ目のクライアントが ID を再利用した場合、1 つ目のクライアントに対する遅れた ``close()`` は 2 "
+"つ目のクライアントの行をそのまま残します。エントリが残らなくなると、ログファイルは削除されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:381
+#: 1d08f6084f064fa38dbccecc5a083b9f
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return removes the retained range registration. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"サーバーが停止すると、待機中およびその後の ``palloc()`` 呼び出しは自動モードと手動モードの両方で ``None`` "
+"を返し、停止したインスタンスは再起動できません。未返却の手動貸出は ``pfree(port)`` "
+"で引き続き返却でき、最後の有効な返却が保持された範囲登録を削除します。制御接続が 1 本切断されても停止ではありません。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

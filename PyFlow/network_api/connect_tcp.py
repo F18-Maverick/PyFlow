@@ -3938,11 +3938,13 @@ class TCP_Server_Base:  # TCP server class
 
         In manual mode, the main listening port and ports already lent by
         this instance are never returned. When every candidate is lent,
-        the call waits for a valid return.
+        the call waits for a valid return. A stopped instance returns None
+        in either allocation mode.
 
         Returns:
-            int: Allocated port, or 0 when allocation is disabled
-                (``is_hand_alloc_port`` False).
+            int | None: Allocated port, 0 when allocation is disabled
+                (``is_hand_alloc_port`` False), or None after the instance
+                has stopped.
         """
         with self._port_loan_condition:
             while True:
@@ -3967,7 +3969,9 @@ class TCP_Server_Base:  # TCP server class
         unborrowed and already-returned ports are ignored. Return each
         concrete loan once on the same server; after the number is lent
         again, a second ``pfree`` with the old number would release the new
-        loan.
+        loan. After the server stops, a valid return still releases an
+        outstanding manual loan, and the last return removes the retained
+        range registration.
 
         Args:
             port (int): Port to release.
@@ -4602,7 +4606,8 @@ class TCP_Server_Base:  # TCP server class
                 loop, which closes the socket and frees the port.
 
         Raises:
-            RuntimeError: If ``port`` is None and no port can be allocated.
+            RuntimeError: If the server has stopped, including with an explicit
+                port, or if ``port`` is None and no port can be allocated.
         """
         with self._port_loan_condition:
             stopped = self._stopped
@@ -4660,6 +4665,10 @@ class TCP_Server_Base:  # TCP server class
         Returns:
             tuple: ``(client_socket, thread, stop_event)``; setting ``stop_event``
                 ends the receiver thread.
+
+        Raises:
+            RuntimeError: If the server has stopped, including with an explicit
+                ``bind_port``.
         """
         with self._port_loan_condition:
             stopped = self._stopped
@@ -8416,11 +8425,17 @@ class TCP_Server_Base:  # TCP server class
         """Stop the server and release everything it owns.
 
         Closes the server socket and every client connection, flushes the message
-        and event stores, releases the allocated port range, clears ``running``
-        and releases the client event loop when ``is_asynic_clients_io`` is True.
+        and event stores, wakes port waiters, makes `palloc` return None in both
+        allocation modes, and clears ``running``. The manually allocated range is
+        released at stop only when no manual loans remain; otherwise the last
+        valid `pfree` releases it. The instance cannot restart, and a single
+        control-connection disconnect is not a stop. A temporary listener or client
+        already delivered remains owned by its holder, and stop does not wait for
+        unrelated extensions. Releases the client event loop when ``is_asynic_clients_io``
+        is True.
         Waits for accepted custom tasks unless called by this instance's own
         worker. A handler that never returns can block an external stop indefinitely.
-        Safe to call more than once; the instance cannot restart.
+        Safe to call more than once.
         """
         self._custom_executor.close(self._retire_server, self._flush_record_stores)
 

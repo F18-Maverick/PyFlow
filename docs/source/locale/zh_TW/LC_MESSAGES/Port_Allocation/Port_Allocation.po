@@ -768,6 +768,35 @@ msgstr ""
 "- ``port`` – 下面公式中的本機範圍基底（例如 65432）。對於手動伺服器，這是建構子提供的首選基底；最終的 ``self.port`` "
 "可能在登記前被移動到已有範圍之上。用戶端優先使用伺服器的埠作為其基底，但也可以在不改變遠端 ``client.port`` 的情況下將範圍登記到別處。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"停止伺服器會終止其手動範圍。沒有未歸還借用時，停止會刪除該伺服器的登記列；否則該列會保留到最後一筆未歸還借用被歸還，且主監聽埠保留項不視為借用。重複停止不能提前刪除該列，也不能刪除其他執行個體的登記列。用戶端登記屬於取得它的控制通訊端。斷開或替換該通訊端會停止新的借用，並且**只有在沒有埠借出時**才立即刪除該列。如果第二個用戶端隨後重複使用該 "
+"ID，對第一個用戶端遲到的 ``close()`` 會保留第二個用戶端的登記列。沒有剩餘項目時，日誌檔案會被刪除。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:381
+#: 1d08f6084f064fa38dbccecc5a083b9f
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return removes the retained range registration. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"伺服器停止後，等待中與之後的 ``palloc()`` 呼叫在自動與手動模式下都傳回 "
+"``None``，已停止的執行個體不能重新啟動。未歸還的手動借用仍可用 ``pfree(port)`` "
+"歸還；最後一次有效歸還會刪除保留的範圍登記。單一控制連線中斷不等於停止。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

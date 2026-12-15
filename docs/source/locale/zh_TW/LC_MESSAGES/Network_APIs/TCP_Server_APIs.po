@@ -1660,8 +1660,8 @@ msgid ""
 "persistent log (no-ops in automatic mode)."
 msgstr "`palloc` 方法可讓您取得連接埠。使用此函數時，您無需擔心連接埠指派模式，因為此方法中已經實作了分配模式偵測器。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
-#: 4a06c6aa39a742969502d8b1270b4ac5
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: d80195a247c449cf8d6e8389bebdff40
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1669,11 +1669,13 @@ msgid ""
 "for its direction. Returning the main port, ``0``, an out-of-range number, "
 "an unborrowed number or a number already returned is ignored. Return each "
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
-"the old number would release the new loan."
+"the old number would release the new loan. After `stop()` a valid return "
+"still releases an outstanding loan, and the last valid return releases the "
+"retained range registration."
 msgstr ""
 "`pfree` 方法用於釋放埠。與 `palloc` "
 "方法一樣，使用時無需關心埠分配模式。手動模式下，有效歸還刪除一筆借用，並只調整該方向的游標。歸還主埠、``0``、範圍外的號碼、未借出的號碼或已經歸還的號碼都會被忽略。為每筆實際借用歸還一次；號碼再次借出後，用舊號碼再次呼叫 "
-"``pfree`` 會釋放新的借用。"
+"``pfree`` 會釋放新的借用。`stop()` 之後，有效歸還仍會釋放未歸還的借用，最後一次有效歸還會釋放保留的範圍登記。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -1995,27 +1997,62 @@ msgstr ""
 "``1..65535`` 內，包括伺服器為避開已有登記而移動基準之後；兩個端點均可取。非法的手動設定會在寫入新範圍之前引發 "
 "``ValueError``，不會留下鎖定檔，也不會修改已有的有效登記。範圍不會被截斷，伺服器不會退回自動模式。自動模式不受這些檢查約束。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
-#: b813cb7574bd4a27b94268a9879cb7ee
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1168
+#: 93c097fe3f66413897ed6d7862426e31
 msgid ""
 "The `palloc` method allows you to get a port. When using this function, you "
 "don't need to worry about the port allocation mode, because an allocation "
 "mode detector is already implemented in this method. In manual mode it never "
 "returns the main listening port or a port already lent by this server, and "
-"it waits for a valid return while every candidate is lent. The former "
+"it waits for a valid return while every candidate is lent. After `stop()` it "
+"returns ``None`` in both allocation modes. The former "
 "``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
 "(subtractive) methods are no longer public; use ``palloc()`` and "
 "``pfree(port)`` instead. The server itself reserves and releases its range "
-"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
-"call the old ``alloc_port``/``free_port`` or "
+"in the persistent log; a range with outstanding manual loans remains "
+"registered after `stop()` until the last loan is returned (automatic mode is "
+"a no-op). Do not call the old ``alloc_port``/``free_port`` or "
 "``hand_alloc_port``/``hand_free_port`` helpers."
 msgstr ""
 "`palloc` "
-"方法用於取得埠。使用時無需關心埠分配模式，因為該方法已內建模式偵測。手動模式下，它永遠不會傳回主監聽埠或該伺服器已經借出的埠，並且在所有候選都借出時等待有效歸還。原先的 "
-"``file_palloc``/``file_pfree``（附加）與 "
+"方法用於取得埠。使用時無需關心埠分配模式，因為該方法已內建模式偵測。手動模式下，它永遠不會傳回主監聽埠或該伺服器已經借出的埠，並且在所有候選都借出時等待有效歸還。`stop()` "
+"之後它在兩種分配模式下都傳回 ``None``。原先的 ``file_palloc``/``file_pfree``（附加）與 "
 "``spy_palloc``/``spy_pfree``（減法）方法不再公開；請改用 ``palloc()`` 與 "
-"``pfree(port)``。伺服器在啟動與停止時自行在持久化日誌中登記與釋放範圍（自動模式下為空操作）。不要呼叫舊的 "
-"``alloc_port``/``free_port`` 或 ``hand_alloc_port``/``hand_free_port`` 輔助方法。"
+"``pfree(port)``。伺服器自行在持久化日誌中保留與釋放其範圍；有未歸還手動借用的範圍在 `stop()` "
+"後仍保持登記，直到最後一筆借用歸還（自動模式下為空操作）。不要呼叫舊的 ``alloc_port``/``free_port`` 或 "
+"``hand_alloc_port``/``hand_free_port`` 輔助方法。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
+#: 941f480e37f540b9b283f1ceffcd861d
+msgid ""
+"`stop()` is terminal for the server instance. It disables listener delivery, "
+"shuts down and closes accepted control sockets and the listening socket, "
+"wakes the asyncio accept loop when used, wakes callers waiting for a port, "
+"makes `palloc()` return ``None`` in both allocation modes, retires "
+"session-owned transfer resources, and persists interrupted transfer "
+"progress. File, public-key and relay work that is waiting for a local port "
+"receives ``None`` and cancels instead of binding port ``0``. The manually "
+"allocated range is released at stop only when no manual loans remain; "
+"otherwise the last valid `pfree` releases it. The instance cannot restart, "
+"and a single control-connection disconnect is not a stop."
+msgstr ""
+"`stop()` 對伺服器執行個體是終止狀態。它會停用監聽交付，關閉已接受的控制通訊端與監聽通訊端，喚醒 asyncio "
+"接受迴圈（如有使用），喚醒等待埠的呼叫者，使 `palloc()` 在兩種分配模式下都傳回 "
+"``None``，回收工作階段擁有的傳輸資源，並持久化被中斷的傳輸進度。等待本機埠的檔案、公鑰與轉送工作會收到 ``None`` 並取消，而不是綁定埠 "
+"``0``。只有在沒有手動借用殘留時，停止才會釋放手動分配的範圍；否則由最後一次有效的 `pfree` "
+"釋放。該執行個體不能重新啟動，單一控制連線中斷不等於停止。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:948
+#: 0292e969bf2c4b62b98513ba6559ede6
+msgid ""
+"Both temporary entry points raise ``RuntimeError`` after `stop()`, even when "
+"an explicit port is supplied. A temporary listener or client already "
+"returned to its holder is not closed by `stop()`; the holder stops it "
+"through its event or closes the socket. `stop()` does not wait for unrelated "
+"extensions."
+msgstr ""
+"兩個臨時入口在 `stop()` 之後都會拋出 ``RuntimeError``，即使顯式提供了埠。已經傳回給持有者的臨時監聽器或用戶端不會被 "
+"`stop()` 關閉；持有者透過其事件停止它或關閉通訊端。`stop()` 不等待無關擴充。"
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

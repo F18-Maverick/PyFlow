@@ -1612,6 +1612,21 @@ msgid ""
 "those documents."
 msgstr "ポート割り当ての詳細については、これらのドキュメントの「ポート割り当て API」セクションを参照してください。"
 
+#: ../../source/File_Transfer/File_Transfer.rst:671
+#: c1d192b031ff461c803271d7952b934e
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A "
+"manual range with outstanding loans stays registered until the last loan is "
+"returned. A single control-connection disconnect does not stop the Server."
+msgstr ""
+"サーバーでは、`stop()` はポート割り当てを終了状態にします。両方のモードで、待機中およびその後の ``palloc()`` 呼び出しは "
+"``None`` を返し、ローカルポートを待つファイル、公開鍵、リレーの処理はバインドや接続を行わずにキャンセルされます。インスタンスが動作中は "
+"``0`` が引き続き OS 割り当てポートを意味します。未返却の貸出がある手動範囲は、最後の貸出が返却されるまで登録されたままです。制御接続が 1 "
+"本切断されてもサーバーは停止しません。"
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

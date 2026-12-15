@@ -1595,6 +1595,21 @@ msgid ""
 "those documents."
 msgstr "포트 할당에 대한 자세한 내용은 해당 문서의 포트 할당 API 섹션을 참조하세요."
 
+#: ../../source/File_Transfer/File_Transfer.rst:671
+#: c1d192b031ff461c803271d7952b934e
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A "
+"manual range with outstanding loans stays registered until the last loan is "
+"returned. A single control-connection disconnect does not stop the Server."
+msgstr ""
+"서버에서는 `stop()`이 포트 할당에 대해 종료 상태가 됩니다. 두 모드 모두에서 대기 중이거나 이후의 ``palloc()`` 호출은 "
+"``None``을 반환하며, 로컬 포트를 기다리는 파일, 공개 키, 릴레이 작업은 바인딩하거나 연결하지 않고 취소됩니다. 인스턴스가 실행 "
+"중일 때 ``0``은 여전히 OS가 할당하는 포트를 의미합니다. 미반환 대출이 있는 수동 범위는 마지막 대출이 반환될 때까지 등록 상태로 "
+"남습니다. 제어 연결 하나가 끊어져도 서버는 중지되지 않습니다."
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

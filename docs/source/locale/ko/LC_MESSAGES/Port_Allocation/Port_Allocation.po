@@ -799,6 +799,38 @@ msgstr ""
 "``self.port``는 등록 전에 기록된 범위 위로 이동될 수 있습니다. 클라이언트는 서버의 포트를 선호 기준으로 사용하지만 원격 "
 "``client.port``를 변경하지 않고 범위를 다른 곳에 등록할 수도 있습니다."
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"서버를 중지하면 해당 수동 범위에 종료가 적용됩니다. 미반환 대출이 없으면 중지 시 해당 행이 제거됩니다. 그렇지 않으면 행은 마지막 "
+"미반환 대출이 반환될 때까지 남으며, 기본 수신 포트 예약은 대출로 계산되지 않습니다. 반복 중지는 행을 일찍 제거하거나 다른 인스턴스의 "
+"행을 삭제할 수 없습니다. 클라이언트 등록은 이를 얻은 제어 소켓에 속합니다. 해당 소켓을 끊거나 교체하면 새 대출이 중지되고, **대출 "
+"중인 포트가 없을 때만** 해당 행이 즉시 제거됩니다. 그 후 두 번째 클라이언트가 ID를 재사용하면 첫 번째 클라이언트에 대한 지연된 "
+"``close()``는 두 번째 클라이언트의 행을 그대로 둡니다. 남은 항목이 없으면 로그 파일이 삭제됩니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:381
+#: 1d08f6084f064fa38dbccecc5a083b9f
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return removes the retained range registration. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"서버가 중지되면 대기 중이거나 이후의 ``palloc()`` 호출은 자동 및 수동 모드 모두에서 ``None``을 반환하며, 중지된 "
+"인스턴스는 재시작할 수 없습니다. 미반환 수동 대출은 ``pfree(port)``로 계속 반환할 수 있으며, 마지막 유효 반환이 유지된 "
+"범위 등록을 제거합니다. 제어 연결 하나가 끊어지는 것은 중지가 아닙니다."
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

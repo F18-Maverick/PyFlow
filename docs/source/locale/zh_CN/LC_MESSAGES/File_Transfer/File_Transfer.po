@@ -1503,6 +1503,20 @@ msgid ""
 "those documents."
 msgstr "有关端口分配的详细信息，请参阅这些文档中的端口分配 API 部分。"
 
+#: ../../source/File_Transfer/File_Transfer.rst:671
+#: c1d192b031ff461c803271d7952b934e
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A "
+"manual range with outstanding loans stays registered until the last loan is "
+"returned. A single control-connection disconnect does not stop the Server."
+msgstr ""
+"在服务器上，`stop()` 对端口分配是终态的。自动和手动模式下，等待中和之后的 ``palloc()`` 调用都返回 "
+"``None``，等待本地端口的文件、公钥和转发工作会取消，不再绑定或连接；实例仍在运行时，``0`` "
+"仍表示由操作系统分配端口。有未归还手动借用的手动范围会保持登记，直到最后一笔借用归还。单条控制连接断开不会停止服务器。"
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

@@ -668,6 +668,13 @@ Two modes are available:
   :doc:`../Port_Allocation/Port_Allocation` for the range record and the
   retry behaviour.
 
+On the Server, `stop()` is terminal for port allocation. Waiting and later
+``palloc()`` calls return ``None`` in both modes, and file, public-key and relay
+work waiting for a local port cancels without binding or connecting; ``0`` still
+means an OS-assigned port while the instance is running. A manual range with
+outstanding loans stays registered until the last loan is returned. A single
+control-connection disconnect does not stop the Server.
+
 *Note: For more details about port allocation, please
 visit the Port Allocation API
 sections in :doc:`TCP_Server_APIs` and

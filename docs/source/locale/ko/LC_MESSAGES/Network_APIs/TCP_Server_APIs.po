@@ -1768,8 +1768,8 @@ msgstr ""
 "`palloc` 메소드를 사용하면 포트를 얻을 수 있습니다. 이 기능을 사용할 때 할당 모드 감지기가 이 메서드에 이미 구현되어 "
 "있으므로 포트 할당 모드에 대해 걱정할 필요가 없습니다."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1171
-#: 4a06c6aa39a742969502d8b1270b4ac5
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: d80195a247c449cf8d6e8389bebdff40
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1777,12 +1777,15 @@ msgid ""
 "for its direction. Returning the main port, ``0``, an out-of-range number, "
 "an unborrowed number or a number already returned is ignored. Return each "
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
-"the old number would release the new loan."
+"the old number would release the new loan. After `stop()` a valid return "
+"still releases an outstanding loan, and the last valid return releases the "
+"retained range registration."
 msgstr ""
 "`pfree` 메서드는 포트를 해제합니다. `palloc` 메서드와 마찬가지로 이 메서드를 사용할 때 포트 할당 모드를 걱정할 필요가 "
 "없습니다. 수동 모드에서는 유효한 반환이 대출 하나를 제거하고 해당 방향의 커서만 조정합니다. 기본 포트, ``0``, 범위를 벗어난 "
 "번호, 대출되지 않은 번호 또는 반환된 번호를 반환해도 무시됩니다. 실제 대출마다 한 번씩 반환하세요. 번호가 다시 대출된 후 예전 "
-"번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다."
+"번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다. `stop()` 후에도 유효한 반환은 미반환 대출을 해제하며, 마지막 "
+"유효 반환이 유지된 범위 등록을 해제합니다."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2110,28 +2113,65 @@ msgstr ""
 "남기지 않고 기존의 유효한 등록을 변경하지 않습니다. 범위는 잘리지 않으며 서버는 자동 모드로 전환되지 않습니다. 자동 모드는 이 검사의 "
 "대상이 아닙니다."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1158
-#: b813cb7574bd4a27b94268a9879cb7ee
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1168
+#: 93c097fe3f66413897ed6d7862426e31
 msgid ""
 "The `palloc` method allows you to get a port. When using this function, you "
 "don't need to worry about the port allocation mode, because an allocation "
 "mode detector is already implemented in this method. In manual mode it never "
 "returns the main listening port or a port already lent by this server, and "
-"it waits for a valid return while every candidate is lent. The former "
+"it waits for a valid return while every candidate is lent. After `stop()` it "
+"returns ``None`` in both allocation modes. The former "
 "``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree`` "
 "(subtractive) methods are no longer public; use ``palloc()`` and "
 "``pfree(port)`` instead. The server itself reserves and releases its range "
-"in the persistent log at setup and stop (no-ops in automatic mode). Do not "
-"call the old ``alloc_port``/``free_port`` or "
+"in the persistent log; a range with outstanding manual loans remains "
+"registered after `stop()` until the last loan is returned (automatic mode is "
+"a no-op). Do not call the old ``alloc_port``/``free_port`` or "
 "``hand_alloc_port``/``hand_free_port`` helpers."
 msgstr ""
 "`palloc` 메서드는 포트를 가져옵니다. 이 함수를 사용할 때 포트 할당 모드를 걱정할 필요가 없습니다. 이 메서드에 모드 감지가 "
 "이미 구현되어 있기 때문입니다. 수동 모드에서는 기본 수신 포트나 이 서버가 이미 대출한 포트를 절대 반환하지 않으며, 모든 후보가 "
-"대출된 동안 유효한 반환을 기다립니다. 기존의 ``file_palloc``/``file_pfree``(상향)와 "
-"``spy_palloc``/``spy_pfree``(하향) 메서드는 더 이상 공개되지 않습니다. 대신 ``palloc()``과 "
-"``pfree(port)``를 사용하세요. 서버 자체는 시작 및 중지 시 영구 로그에서 범위를 예약하고 해제합니다(자동 모드에서는 아무 "
-"작업도 하지 않음). 이전 ``alloc_port``/``free_port`` 또는 "
+"대출된 동안 유효한 반환을 기다립니다. `stop()` 후에는 두 할당 모드 모두에서 ``None``을 반환합니다. 기존의 "
+"``file_palloc``/``file_pfree``(상향)와 ``spy_palloc``/``spy_pfree``(하향) 메서드는 더 "
+"이상 공개되지 않습니다. 대신 ``palloc()``과 ``pfree(port)``를 사용하세요. 서버 자체는 영구 로그에서 범위를 "
+"예약하고 해제합니다. 미반환 수동 대출이 있는 범위는 마지막 대출이 반환될 때까지 `stop()` 후에도 등록이 남습니다(자동 모드에서는 "
+"아무 작업도 하지 않음). 이전 ``alloc_port``/``free_port`` 또는 "
 "``hand_alloc_port``/``hand_free_port`` 도우미를 호출하지 마세요."
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
+#: 941f480e37f540b9b283f1ceffcd861d
+msgid ""
+"`stop()` is terminal for the server instance. It disables listener delivery, "
+"shuts down and closes accepted control sockets and the listening socket, "
+"wakes the asyncio accept loop when used, wakes callers waiting for a port, "
+"makes `palloc()` return ``None`` in both allocation modes, retires "
+"session-owned transfer resources, and persists interrupted transfer "
+"progress. File, public-key and relay work that is waiting for a local port "
+"receives ``None`` and cancels instead of binding port ``0``. The manually "
+"allocated range is released at stop only when no manual loans remain; "
+"otherwise the last valid `pfree` releases it. The instance cannot restart, "
+"and a single control-connection disconnect is not a stop."
+msgstr ""
+"`stop()`은 서버 인스턴스를 종료 상태로 만듭니다. 리스너 전달을 비활성화하고, 수락된 제어 소켓과 수신 소켓을 종료하고 닫으며, "
+"asyncio accept 루프가 사용 중이면 깨우고, 포트를 기다리는 호출자를 깨우고, `palloc()`이 두 할당 모드 모두에서 "
+"``None``을 반환하게 하며, 세션이 소유한 전송 리소스를 정리하고, 중단된 전송 진행을 영속화합니다. 로컬 포트를 기다리는 파일, "
+"공개 키, 릴레이 작업은 ``None``을 받고 포트 ``0``에 바인딩하지 않고 취소됩니다. 수동으로 할당한 범위는 수동 대출이 남아 "
+"있지 않을 때만 중지 시 해제됩니다. 그렇지 않으면 마지막 유효 `pfree`가 해제합니다. 인스턴스는 재시작할 수 없으며, 제어 연결 "
+"하나가 끊어지는 것은 중지가 아닙니다."
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:948
+#: 0292e969bf2c4b62b98513ba6559ede6
+msgid ""
+"Both temporary entry points raise ``RuntimeError`` after `stop()`, even when "
+"an explicit port is supplied. A temporary listener or client already "
+"returned to its holder is not closed by `stop()`; the holder stops it "
+"through its event or closes the socket. `stop()` does not wait for unrelated "
+"extensions."
+msgstr ""
+"두 임시 진입점 모두 명시적 포트가 제공된 경우에도 `stop()` 이후 ``RuntimeError``를 발생시킵니다. 이미 보유자에게 "
+"반환된 임시 리스너 또는 클라이언트는 `stop()`에 의해 닫히지 않습니다. 보유자는 이벤트로 중지하거나 소켓을 닫습니다. "
+"`stop()`은 관련 없는 확장을 기다리지 않습니다."
 
 #~ msgid ""
 #~ "*Note: In the main class of the"
