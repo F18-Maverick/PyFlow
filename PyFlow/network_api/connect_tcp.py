@@ -4105,6 +4105,8 @@ class TCP_Server_Base:  # TCP server class
         if stopped:
             self._free_port()
 
+    _builtin_pfree = pfree
+
     def _borrow_transfer_port(self):
         """Borrow one transfer source port and publish its handoff."""
         loan = _ServerPortLoan(self)
@@ -4125,6 +4127,11 @@ class TCP_Server_Base:  # TCP server class
             self._port_loan_scope.binding = None
             return loan
         return None
+
+    def _release_transfer_fixed_port(self, port):
+        """Notify a paired pfree hook without consuming the built-in ledger."""
+        if "pfree" in self.__dict__ or type(self).pfree is not TCP_Server_Base._builtin_pfree:
+            self.pfree(port)
 
     def create_bound_socket(self):
         """Open a bound IPv4 TCP socket for an extension on this server.
@@ -5737,7 +5744,7 @@ class TCP_Server_Base:  # TCP server class
                     if manual:
                         loan.release()
                     else:
-                        self.pfree(file_transfer_client_port)
+                        self._release_transfer_fixed_port(file_transfer_client_port)
         except Exception:
             self._log_exc()
             return False
@@ -6649,7 +6656,7 @@ class TCP_Server_Base:  # TCP server class
             if manual:
                 loan.release()
             else:
-                self.pfree(file_transfer_server_port)
+                self._release_transfer_fixed_port(file_transfer_server_port)
 
     def file_transfer_mode_recv(
         self,
@@ -7379,7 +7386,7 @@ class TCP_Server_Base:  # TCP server class
                     if manual:
                         loan.release()
                     else:
-                        self.pfree(file_transfer_client_port)
+                        self._release_transfer_fixed_port(file_transfer_client_port)
         except IndexError:
             self._log("invalid command, please use '/file <filename>'")
             self._log_exc()
@@ -7784,7 +7791,7 @@ class TCP_Server_Base:  # TCP server class
                     if manual:
                         loan.release()
                     else:
-                        self.pfree(client_port)
+                        self._release_transfer_fixed_port(client_port)
 
         return _start_resume_send(self, key, peer_addr, send, control_socket=control_socket)
 
@@ -8446,7 +8453,7 @@ class TCP_Server_Base:  # TCP server class
             if manual_up:
                 up_loan.release()
             elif allocated_sport is not None:
-                self.pfree(allocated_sport)
+                self._release_transfer_fixed_port(allocated_sport)
             for handshake in target_handshakes.values():
                 self._transfer_handshakes.cancel(handshake)
             with self._forward_relays_lock:
