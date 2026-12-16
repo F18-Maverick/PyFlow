@@ -3459,11 +3459,7 @@ def test_file_receive_manual_public_key_push_uses_listener_loan(
         assert wait_until(
             lambda: server.all_allocated_ports_list == [server.port], timeout=20
         )
-        # The handshake also pushes the Server's public key to the client; that
-        # client-side accept can use a local port inside the Server range.
-        announced = _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
-        )
+        announced = _assert_receive_announcements(server, announcements, accepted)
         assert len(announced) == 1
         assert set(announced) <= {port for port, _loan in borrowed}
         assert wait_until(lambda: set(announced) <= set(released), timeout=5)
