@@ -485,6 +485,29 @@ server's ``stop()``; the holder stops it with the event. An explicit caller loan
 remains with the caller when the listener exits. A cancelled borrow raises
 ``RuntimeError``; a manual permission failure propagates from ``palloc``.
 
+**Temporary outbound connections and their loans**
+
+``server.create_temporary_client(server_host, server_port, bind_port=None, on_data=None)``
+follows the instance policy only when ``bind_port`` is omitted or ``None``.
+Manual mode calls ``palloc()`` and may wait for a usable range port; the actual
+bind uses the exclusive rule and reborrows in the same registration if it loses
+a race. Automatic mode calls ``palloc()``, receives port ``0`` and lets the OS
+choose the port without a manual loan. Explicit ``0`` always asks the OS, even
+in manual mode, and is the migration path for the old default outbound behavior.
+Explicit nonzero ports bind exactly that number, do not call ``palloc()`` and
+never reborrow, even when the number is already borrowed by the caller; the
+caller remains responsible for that loan.
+
+A successful manual borrow belongs to the returned socket and is returned
+exactly once when the socket and its last ``makefile()`` stream close. EOF, a
+receiver error, explicit close and ``stop_event`` close the socket; an open
+stream can defer the return. Socket-creation, bind, connect and
+receiver-thread-start failures close the socket and return the loan still held.
+The receiver thread closes the socket on every exit, and ``stop_event`` only
+requests exit, so join the thread and check the loan record before reusing the
+number. The actual source port is the socket's ``getsockname()`` port. A manual
+socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
+
 ### Client‑Side Port Allocation APIs
 
 For extension socket I/O, prefer :ref:`client-create-bound-socket`: the client

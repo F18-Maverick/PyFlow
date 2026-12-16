@@ -4830,20 +4830,49 @@ class TCP_Server_Base:  # TCP server class
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None):
         """Open a temporary outbound connection for a side channel.
 
+        Omitting ``bind_port`` or passing None follows the instance allocation
+        policy: automatic mode calls `palloc`, receives port 0 and lets the OS
+        choose the actual port without a manual loan; manual mode borrows a
+        range port, waits when the range is temporarily busy, and reborrows in
+        the same registration if the actual bind loses a race. Explicit 0
+        always asks the OS to choose and is the
+        migration path for the old default outbound behavior. Explicit nonzero
+        ports bind that number directly, do not call `palloc`, and never
+        reborrow, even when the caller holds that number as a manual loan; that
+        loan remains with the caller. A successful manual borrow belongs to the
+        returned socket and is returned exactly once when the socket and its last
+        ``makefile()`` stream close. EOF, a receiver error, explicit close and
+        ``stop_event`` close the socket; an open stream can defer the return.
+        Socket-creation, bind, connect and receiver-thread-start failures close
+        the socket and release the loan still held. The receiver thread closes
+        the socket on every exit, and setting ``stop_event`` only requests exit,
+        so join the thread and check the loan record before reusing the number.
+        The actual source port is the socket's ``getsockname()`` port. A manual
+        socket rejects descriptor transfer with ``dup()``, ``detach()`` and,
+        where available, ``share()``.
+
         Args:
             server_host (str): Host to connect to.
             server_port (int): Port to connect to.
-            bind_port (int | None): Local port to bind; None lets the OS choose.
+            bind_port (int | None): Local port. Omitted or None follows the
+                instance policy; explicit 0 lets the OS choose; explicit nonzero
+                binds that number without borrowing or reborrowing.
             on_data (callable | None): ``on_data(data, client_socket)`` called for
                 every received chunk.
 
         Returns:
             tuple: ``(client_socket, thread, stop_event)``; setting ``stop_event``
-                ends the receiver thread.
+                ends the receiver thread. A manual loan stays with the socket and
+                its last ``makefile()`` stream.
 
         Raises:
             RuntimeError: If the server has stopped, including with an explicit
-                ``bind_port``.
+                ``bind_port``, or if a borrow is cancelled or no port can be
+                allocated.
+            PermissionError: If manual allocation has no unprivileged data
+                candidate left.
+            OSError: If the socket cannot be created or bound, or if connect
+                fails.
         """
         with self._port_loan_condition:
             stopped = self._stopped

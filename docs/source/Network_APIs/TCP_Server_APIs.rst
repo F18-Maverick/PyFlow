@@ -971,6 +971,27 @@ permission failure propagates from ``palloc``.
 the connected socket, the receiver thread and an event whose ``set()`` ends
 that thread.
 
+With ``bind_port`` omitted or ``None``, ``create_temporary_client`` follows the
+instance allocation policy. Manual mode calls ``palloc()``, waits for a usable
+range port when the range is temporarily busy, binds the actual socket
+(reborrowing in the same registration if the bind loses a race) and connects.
+Automatic mode receives port ``0`` from ``palloc()``, so the OS chooses the
+port without a manual loan. Explicit ``0`` always asks the OS, even in manual
+mode; pass it to keep the old default outbound behavior. Explicit nonzero ports
+bind exactly that number, do not call ``palloc()`` and never reborrow, even if
+the caller already holds that number as a manual loan; the caller keeps that
+loan.
+
+A successful manual borrow belongs to the returned socket and is returned
+exactly once when the socket and its last ``makefile()`` stream close. EOF, a
+receiver error, explicit close and ``stop_event`` close the socket; an open
+stream can defer the return. Socket-creation, bind, connect and
+receiver-thread-start failures close the socket and return the loan still held.
+The receiver thread closes the socket on every exit, and setting ``stop_event``
+only requests exit: join the thread and check the loan record before reusing
+the number. The socket's actual source port is its ``getsockname()`` port. A
+manual socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
+
 Both temporary entry points raise ``RuntimeError`` after `stop()`, even when
 an explicit port is supplied. A temporary listener or client already returned
 to its holder is not closed by `stop()`; the holder stops it through its event
