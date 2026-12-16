@@ -481,6 +481,20 @@ def _server_receive_control(server, client):
     return client_addr, server.clients[client_addr]["socket"]
 
 
+def _fail_hand_free_once(server, monkeypatch):
+    attempts = []
+    real_hand_free = server._hand_free_port
+
+    def fail_once():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError(errno.EIO, "injected unregister failure")
+        return real_hand_free()
+
+    monkeypatch.setattr(server, "_hand_free_port", fail_once)
+    return attempts
+
+
 def _start_direct_receive(server, client, command):
     client_addr, control = _server_receive_control(server, client)
     return background_call(
@@ -1253,6 +1267,70 @@ def test_stop_retains_range_until_last_loan_return(make_server):
     assert not record.exists()
     server.pfree(loan)
     assert not record.exists()
+
+
+def test_stop_retries_failed_final_pfree_cleanup(make_server, monkeypatch):
+    server = make_server(35509)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    server.stop()
+    assert record.exists()
+    attempts = _fail_hand_free_once(server, monkeypatch)
+    with pytest.raises(OSError) as excinfo:
+        server.pfree(loan)
+    assert excinfo.value.errno == errno.EIO
+    assert server.all_allocated_ports_list == [server.port]
+    assert record.exists()
+    assert not server._port_range_released
+    server.stop()
+    assert not record.exists()
+    assert server._port_range_released
+    assert len(attempts) == 2
+
+
+def test_stop_reports_and_retries_unregister_failure(make_server, monkeypatch):
+    server = make_server(35509)
+    record = Path(server.port_temp_info_path)
+    attempts = _fail_hand_free_once(server, monkeypatch)
+    with pytest.raises(OSError) as excinfo:
+        server.stop()
+    assert excinfo.value.errno == errno.EIO
+    assert record.exists()
+    assert not server._port_range_released
+    server.stop()
+    assert not record.exists()
+    assert server._port_range_released
+    assert len(attempts) == 2
+
+
+def test_concurrent_stop_retries_failed_unregister_once(make_server, monkeypatch):
+    server = make_server(35509)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    server.stop()
+    attempts = _fail_hand_free_once(server, monkeypatch)
+    with pytest.raises(OSError):
+        server.pfree(loan)
+    errors = []
+    start = threading.Barrier(2)
+
+    def retry_stop():
+        start.wait()
+        try:
+            server.stop()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=retry_stop, daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert errors == []
+    assert not record.exists()
+    assert server._port_range_released
+    assert len(attempts) == 2
 
 
 def test_stop_wakes_port_waiters(make_server, monkeypatch):

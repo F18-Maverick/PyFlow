@@ -758,6 +758,54 @@ def test_server_stop_from_custom_worker_retains_range_until_loan_return(tmp_path
         _stop_server(server, server_thread)
 
 
+def test_server_worker_stop_cleanup_failure_retries_from_external_stop(
+    tmp_path, monkeypatch
+):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=1,
+        port_range_num=1,
+    )
+    client = _client(tmp_path, "client", server.port)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    stopped = threading.Event()
+
+    def stop_self(_client_socket, _client_address, _command):
+        server.stop()
+        stopped.set()
+
+    server.register_command("/stop_self", stop_self, "server", run_in_thread=True)
+    attempts = []
+    real_hand_free = server._hand_free_port
+    try:
+        assert client.connect()
+        client.send_message(client.client_socket, "/stop_self")
+        assert stopped.wait(WAIT)
+        assert wait_until(lambda: not server_thread.is_alive(), timeout=WAIT)
+        assert record.exists()
+
+        def fail_once():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise OSError(errno.EIO, "injected unregister failure")
+            return real_hand_free()
+
+        monkeypatch.setattr(server, "_hand_free_port", fail_once)
+        with pytest.raises(OSError) as excinfo:
+            server.pfree(loan)
+        assert excinfo.value.errno == errno.EIO
+        assert record.exists()
+        server.stop()
+        assert not record.exists()
+        assert len(attempts) == 2
+    finally:
+        client.close()
+        _stop_server(server, server_thread)
+
+
 @pytest.mark.parametrize("async_io", [False, True], ids=["thread", "asyncio"])
 def test_running_all_privileged_range_keeps_control_and_listener(
     tmp_path, monkeypatch, async_io
