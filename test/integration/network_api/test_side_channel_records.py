@@ -18,6 +18,7 @@ import pytest
 
 from helpers import free_port, server_ready, wait_until
 
+from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 
 
@@ -228,3 +229,105 @@ def test_temporary_server_explicit_port_skips_allocator(pair, monkeypatch, reque
         thread.join(timeout=5)
     assert not thread.is_alive()
     assert released == []
+
+
+@pytest.mark.parametrize(
+    "kind", ["omitted", "none", "explicit-zero", "fixed"]
+)
+def test_temporary_client_follows_auto_policy_and_returns_source(
+    pair, monkeypatch, kind
+):
+    server, _, _ = pair
+    called = []
+    released = []
+    real_palloc = server.palloc
+
+    def record_palloc():
+        called.append(True)
+        return real_palloc()
+
+    monkeypatch.setattr(server, "palloc", record_palloc)
+    monkeypatch.setattr(server, "pfree", released.append)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2.0)
+    source = free_port() if kind == "fixed" else None
+    received = []
+    arrived = threading.Event()
+    sock = worker = stop = peer = None
+
+    def on_data(data, _sock):
+        received.append(data)
+        arrived.set()
+
+    try:
+        args = ("127.0.0.1", listener.getsockname()[1])
+        if kind == "omitted":
+            sock, worker, stop = server.create_temporary_client(*args, on_data=on_data)
+        elif kind == "none":
+            sock, worker, stop = server.create_temporary_client(
+                *args, bind_port=None, on_data=on_data
+            )
+        elif kind == "explicit-zero":
+            sock, worker, stop = server.create_temporary_client(
+                *args, bind_port=0, on_data=on_data
+            )
+        else:
+            sock, worker, stop = server.create_temporary_client(
+                *args, bind_port=source, on_data=on_data
+            )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        actual = sock.getsockname()[1]
+        assert actual > 0
+        if source is not None:
+            assert actual == source
+        assert peer.getpeername()[1] == actual
+        assert called == ([True] if kind in ("omitted", "none") else [])
+        sock.sendall(b"T")
+        assert peer.recv(1) == b"T"
+        peer.sendall(b"V")
+        assert arrived.wait(2.0)
+        assert b"".join(received) == b"V"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+    assert worker is not None and not worker.is_alive()
+    assert released == []
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "permission"])
+def test_temporary_client_borrow_failure_creates_no_socket(
+    pair, monkeypatch, failure
+):
+    server, _, _ = pair
+    if failure == "cancelled":
+        monkeypatch.setattr(server, "palloc", lambda: None)
+        expected = RuntimeError
+    else:
+        def deny():
+            raise PermissionError("manual port range contains only privileged ports")
+
+        monkeypatch.setattr(server, "palloc", deny)
+        expected = PermissionError
+    created = []
+    pfree_calls = []
+
+    def reject_socket(*args, **kwargs):
+        created.append(True)
+        raise AssertionError("temporary client socket was created")
+
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", reject_socket)
+    monkeypatch.setattr(server, "pfree", pfree_calls.append)
+    with pytest.raises(expected):
+        server.create_temporary_client("127.0.0.1", 9)
+    assert created == []
+    assert pfree_calls == []

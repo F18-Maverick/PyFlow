@@ -3,6 +3,7 @@
 import ast
 import errno
 import socket
+import struct
 import threading
 import time
 from pathlib import Path
@@ -1815,3 +1816,646 @@ def test_temporary_server_manual_listener_uses_exclusive_bind(
         stop.set()
         thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("pass_none", [False, True], ids=["omitted", "none"])
+def test_temporary_client_manual_omitted_or_none_borrows(
+    make_server, monkeypatch, pass_none
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    listener = _loopback_listener()
+    received = []
+    arrived = threading.Event()
+    sock = worker = stop = peer = None
+    try:
+        args = ("127.0.0.1", listener.getsockname()[1])
+        on_data = lambda data, _sock: (received.append(data), arrived.set())
+        if pass_none:
+            sock, worker, stop = server.create_temporary_client(
+                *args, bind_port=None, on_data=on_data
+            )
+        else:
+            sock, worker, stop = server.create_temporary_client(
+                *args, on_data=on_data
+            )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        assert server.min_port <= port <= server.max_port
+        assert 0 < port != server.port
+        assert port in server.all_allocated_ports_list
+        assert peer.getpeername()[1] == port
+        assert releases == []
+        sock.sendall(b"A")
+        assert peer.recv(1) == b"A"
+        peer.sendall(b"B")
+        assert arrived.wait(2.0)
+        assert b"".join(received) == b"B"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+    assert worker is not None and not worker.is_alive()
+    assert releases == [port]
+    assert port not in server.all_allocated_ports_list
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_temporary_client_manual_explicit_zero_does_not_borrow(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    called = []
+
+    def unexpected():
+        called.append(True)
+        return 0
+
+    monkeypatch.setattr(server, "palloc", unexpected)
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1], bind_port=0
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        assert called == []
+        assert port > 0
+        assert port not in server.all_allocated_ports_list
+        assert peer.getpeername()[1] == port
+        sock.sendall(b"C")
+        assert peer.recv(1) == b"C"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+    assert worker is not None and not worker.is_alive()
+    assert releases == []
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_temporary_client_explicit_borrowed_port_keeps_caller_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    caller_port = server.palloc()
+    releases = _observe_pfree(server, monkeypatch)
+    called = []
+
+    def unexpected():
+        called.append(True)
+        return 0
+
+    monkeypatch.setattr(server, "palloc", unexpected)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind((server.host, caller_port))
+        blocker.listen(1)
+        with pytest.raises(OSError):
+            server.create_temporary_client("127.0.0.1", 9, bind_port=caller_port)
+    assert called == []
+    assert releases == []
+    assert caller_port in server.all_allocated_ports_list
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1], bind_port=caller_port
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        assert sock.getsockname()[1] == caller_port
+        assert peer.getpeername()[1] == caller_port
+        sock.sendall(b"D")
+        assert peer.recv(1) == b"D"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+    assert worker is not None and not worker.is_alive()
+    assert called == []
+    assert releases == []
+    assert caller_port in server.all_allocated_ports_list
+    server.pfree(caller_port)
+
+
+def test_temporary_client_conflict_reborrows_and_keeps_unrelated_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    unrelated = server.palloc()
+    rows = _rows(server)
+    releases = _observe_pfree(server, monkeypatch)
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    original_alloc = server.palloc
+    loans = []
+
+    def raced():
+        port = original_alloc()
+        if port and not loans:
+            thief.bind((server.host, port))
+            thief.listen(1)
+        loans.append(port)
+        return port
+
+    monkeypatch.setattr(server, "palloc", raced)
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    first = second = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1]
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        assert len(loans) == 2
+        first, second = loans
+        port = sock.getsockname()[1]
+        assert first != second == port
+        assert server.min_port <= first <= server.max_port
+        assert server.min_port <= second <= server.max_port
+        assert 0 < second != server.port
+        assert peer.getpeername()[1] == port
+        assert releases == [first]
+        assert unrelated in server.all_allocated_ports_list
+        assert second in server.all_allocated_ports_list
+        assert _rows(server) == rows
+        sock.sendall(b"E")
+        assert peer.recv(1) == b"E"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+        thief.close()
+    assert worker is not None and not worker.is_alive()
+    assert releases == [first, second]
+    assert unrelated in server.all_allocated_ports_list
+    assert second not in server.all_allocated_ports_list
+    assert _rows(server) == rows
+    server.pfree(unrelated)
+    assert server.all_allocated_ports_list == [server.port]
+    assert _rows(server) == rows
+
+
+@pytest.mark.parametrize("stage", ["socket", "bind", "connect", "thread-start"])
+def test_temporary_client_startup_failures_release_borrowed_loan(
+    make_server, monkeypatch, stage
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    original_alloc = server.palloc
+    target = ("127.0.0.1", 9)
+    target_socket = None
+    target_listener = None
+    if stage == "socket":
+        def fail_loaned_socket(loan):
+            raise OSError(errno.EIO, "injected socket failure")
+
+        def borrow_then_fail():
+            port = original_alloc()
+            monkeypatch.setattr(
+                connect_tcp_module, "_LoanedClientSocket", fail_loaned_socket
+            )
+            return port
+
+        monkeypatch.setattr(server, "palloc", borrow_then_fail)
+    elif stage == "bind":
+        def fail_bind(sock, host, port):
+            raise OSError(errno.EIO, "injected bind failure")
+
+        def borrow_then_fail_bind():
+            port = original_alloc()
+            monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", fail_bind)
+            return port
+
+        monkeypatch.setattr(server, "palloc", borrow_then_fail_bind)
+    elif stage == "connect":
+        target_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        target_socket.bind((server.host, 0))
+        target = target_socket.getsockname()
+    else:
+        target_listener = _loopback_listener()
+        target = target_listener.getsockname()
+
+        def fail_start(_thread):
+            raise OSError(errno.EIO, "injected thread start failure")
+
+        monkeypatch.setattr(threading.Thread, "start", fail_start)
+    try:
+        with pytest.raises(OSError):
+            server.create_temporary_client(target[0], target[1])
+    finally:
+        if target_socket is not None:
+            target_socket.close()
+        if target_listener is not None:
+            target_listener.close()
+    assert len(releases) == 1
+    port = releases[0]
+    assert server.all_allocated_ports_list == [server.port]
+    assert Path(server.port_temp_info_path).exists()
+    assert port not in server.all_allocated_ports_list
+
+
+def test_temporary_client_range_full_waits_and_explicit_zero_connects(
+    make_server, monkeypatch
+):
+    server = make_server(
+        _free_port_block(8) + 3, max_clients=1, port_range_num=1
+    )
+    candidates = [
+        port
+        for port in range(server.min_port, server.max_port + 1)
+        if port != server.port
+    ]
+    assert len(candidates) == 3
+    blockers = {}
+    for port in candidates:
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind((server.host, port))
+        blocker.listen(1)
+        blockers[port] = blocker
+    waiting = _observe_loan_waits(server, monkeypatch)
+    default_target = _loopback_listener()
+    pending = background_call(
+        server.create_temporary_client,
+        "127.0.0.1",
+        default_target.getsockname()[1],
+    )
+    sock = worker = stop = peer = None
+    try:
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        explicit_target = _loopback_listener()
+        explicit_sock = explicit_worker = explicit_stop = explicit_peer = None
+        try:
+            explicit_sock, explicit_worker, explicit_stop = (
+                server.create_temporary_client(
+                    "127.0.0.1",
+                    explicit_target.getsockname()[1],
+                    bind_port=0,
+                )
+            )
+            explicit_peer, _ = explicit_target.accept()
+            explicit_peer.settimeout(2.0)
+            explicit_port = explicit_sock.getsockname()[1]
+            assert explicit_port > 0
+            assert explicit_port not in server.all_allocated_ports_list
+            assert explicit_peer.getpeername()[1] == explicit_port
+            explicit_sock.sendall(b"Z")
+            assert explicit_peer.recv(1) == b"Z"
+            assert not pending.done()
+        finally:
+            if explicit_stop is not None:
+                explicit_stop.set()
+            if explicit_sock is not None:
+                explicit_sock.close()
+            if explicit_worker is not None:
+                explicit_worker.join(timeout=5)
+            if explicit_peer is not None:
+                explicit_peer.close()
+            explicit_target.close()
+        released_port = next(iter(blockers))
+        blockers.pop(released_port).close()
+        sock, worker, stop = pending.result(timeout=5)
+        peer, _ = default_target.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        assert port == released_port
+        assert port in server.all_allocated_ports_list
+        assert peer.getpeername()[1] == port
+        sock.sendall(b"Y")
+        assert peer.recv(1) == b"Y"
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        default_target.close()
+        for blocker in blockers.values():
+            blocker.close()
+        if not pending.done():
+            server.stop()
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+    assert worker is not None and not worker.is_alive()
+
+
+@pytest.mark.parametrize("end", ["eof", "reset", "close", "stop"])
+def test_temporary_client_lifecycle_ends_release_loan(
+    make_server, monkeypatch, end
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1]
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        assert port in server.all_allocated_ports_list
+        if end == "eof":
+            peer.close()
+        elif end == "reset":
+            peer.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+            peer.close()
+        elif end == "close":
+            sock.close()
+        else:
+            stop.set()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert releases == [port]
+        assert port not in server.all_allocated_ports_list
+        assert sock.fileno() == -1
+        sock.close()
+        assert releases == [port]
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+
+
+def test_temporary_client_multiple_streams_hold_loan_until_last_close(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    first = second = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1]
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        first = sock.makefile("wb", buffering=0)
+        second = sock.makefile("wb", buffering=0)
+        stop.set()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert releases == []
+        assert port in server.all_allocated_ports_list
+        first.write(b"1")
+        assert peer.recv(1) == b"1"
+        second.write(b"2")
+        assert peer.recv(1) == b"2"
+        first.close()
+        first = None
+        assert releases == []
+        assert port in server.all_allocated_ports_list
+        second.close()
+        second = None
+        assert releases == [port]
+        assert port not in server.all_allocated_ports_list
+        sock.close()
+        assert releases == [port]
+    finally:
+        if first is not None:
+            first.close()
+        if second is not None:
+            second.close()
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+
+
+def test_temporary_client_manual_socket_rejects_descriptor_transfer(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    listener = _loopback_listener()
+    sock = worker = stop = peer = None
+    try:
+        sock, worker, stop = server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1]
+        )
+        peer, _ = listener.accept()
+        peer.settimeout(2.0)
+        port = sock.getsockname()[1]
+        for action in (sock.detach, sock.dup):
+            with pytest.raises(OSError):
+                action()
+        if hasattr(sock, "share"):
+            with pytest.raises(OSError):
+                sock.share(0)
+        assert sock.fileno() != -1
+        assert port in server.all_allocated_ports_list
+    finally:
+        if stop is not None:
+            stop.set()
+        if sock is not None:
+            sock.close()
+        if worker is not None:
+            worker.join(timeout=5)
+        if peer is not None:
+            peer.close()
+        listener.close()
+    assert releases == [port]
+    sock.close()
+    assert releases == [port]
+
+
+def test_temporary_extensions_survive_control_disconnect_and_stop(make_server):
+    base = _free_port_block(16) + 3
+    server = make_server(
+        base,
+        is_input_command_in_console=False,
+        is_enable_encrypto=False,
+    )
+    main_thread = threading.Thread(target=server.start_TCP_Server, daemon=True)
+    main_thread.start()
+    control = None
+    bare = None
+    listener_port = listener_thread = listener_stop = None
+    temp_client_sock = recv_thread = recv_stop = None
+    bound = None
+    target = None
+    try:
+        assert server_ready(server)
+        # A raw accepted socket exercises the Server control-connection
+        # lifecycle without coupling this test to Client-side allocation.
+        control = socket.create_connection((server.host, server.port), timeout=2.0)
+        control.settimeout(2.0)
+        control_addr = control.getsockname()
+        assert wait_until(lambda: control_addr in server.clients, timeout=2.0)
+        accepted = []
+
+        def handler(conn, addr):
+            accepted.append(addr)
+            try:
+                while True:
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    conn.sendall(data)
+            finally:
+                conn.close()
+
+        bare = server.palloc()
+        listener_port, listener_thread, listener_stop = (
+            server.create_temporary_server(handler)
+        )
+        received = []
+        received_event = threading.Event()
+
+        def on_data(data, _sock):
+            received.append(data)
+            received_event.set()
+
+        temp_client_sock, recv_thread, recv_stop = (
+            server.create_temporary_client(
+                server.host, listener_port, on_data=on_data
+            )
+        )
+        temp_client_port = temp_client_sock.getsockname()[1]
+        assert wait_until(
+            lambda: temp_client_port in [port for _, port in accepted],
+            timeout=2.0,
+        )
+        bound = server.create_bound_socket()
+        bound_port = bound.getsockname()[1]
+        loans = (bare, listener_port, temp_client_port, bound_port)
+        assert len(set(loans)) == 4
+        assert all(port in server.all_allocated_ports_list for port in loans)
+        control.close()
+        control = None
+        assert wait_until(lambda: control_addr not in server.clients, timeout=2.0)
+        assert not server._stopped
+        assert server.running
+        assert main_thread.is_alive()
+        server.stop()
+        main_thread.join(timeout=5)
+        assert not main_thread.is_alive()
+        record = Path(server.port_temp_info_path)
+        assert record.exists()
+        assert all(port in server.all_allocated_ports_list for port in loans)
+        second = make_server(
+            base,
+            is_input_command_in_console=False,
+            is_enable_encrypto=False,
+        )
+        assert second.port > server.max_port
+        rows = _rows(server)
+        assert {row["port"] for row in rows} >= {server.port, second.port}
+        temp_client_sock.sendall(b"E")
+        assert received_event.wait(2.0)
+        assert b"".join(received) == b"E"
+        with socket.create_connection(
+            (server.host, listener_port), timeout=2.0
+        ) as peer:
+            peer.settimeout(2.0)
+            peer.sendall(b"F")
+            assert peer.recv(1) == b"F"
+        target = _loopback_listener()
+        bound.connect(target.getsockname())
+        with target.accept()[0] as bound_peer:
+            bound_peer.settimeout(2.0)
+            assert bound_peer.getpeername()[1] == bound_port
+            bound.sendall(b"G")
+            assert bound_peer.recv(1) == b"G"
+            bound_peer.sendall(b"H")
+            assert bound.recv(1) == b"H"
+        target.close()
+        target = None
+        temp_client_sock.close()
+        recv_thread.join(timeout=5)
+        assert not recv_thread.is_alive()
+        temp_client_sock = None
+        recv_stop = None
+        listener_stop.set()
+        listener_thread.join(timeout=5)
+        assert not listener_thread.is_alive()
+        listener_stop = None
+        listener_thread = None
+        bound.close()
+        bound = None
+        assert record.exists()
+        assert bare in server.all_allocated_ports_list
+        server.pfree(bare)
+        bare = None
+        assert server.server_num not in {
+            row["server_id"] for row in _rows(server)
+        }
+        assert all(
+            port not in server.all_allocated_ports_list for port in loans
+        )
+        third = make_server(
+            base,
+            is_input_command_in_console=False,
+            is_enable_encrypto=False,
+        )
+        assert third.port == server.port
+    finally:
+        if control is not None:
+            control.close()
+        if target is not None:
+            target.close()
+        if listener_stop is not None:
+            listener_stop.set()
+        if listener_thread is not None:
+            listener_thread.join(timeout=5)
+        if recv_stop is not None:
+            recv_stop.set()
+        if temp_client_sock is not None:
+            temp_client_sock.close()
+        if recv_thread is not None:
+            recv_thread.join(timeout=5)
+        if bound is not None:
+            bound.close()
+        if bare is not None and bare in server.all_allocated_ports_list:
+            server.pfree(bare)
+        server.stop()
+        main_thread.join(timeout=5)
