@@ -1488,19 +1488,26 @@ msgid ""
 "those documents."
 msgstr "有關連接埠指派的詳細信息，請參閱這些文件中的連接埠指派 API 部分。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:671
-#: c1d192b031ff461c803271d7952b934e
+#: ../../source/File_Transfer/File_Transfer.rst:687
+#: 4fa61f88283143a8821c9a43fbb2a6ae
 msgid ""
 "On the Server, `stop()` is terminal for port allocation. Waiting and later "
 "``palloc()`` calls return ``None`` in both modes, and file, public-key and "
 "relay work waiting for a local port cancels without binding or connecting; "
-"``0`` still means an OS-assigned port while the instance is running. A "
-"manual range with outstanding loans stays registered until the last loan is "
-"returned. A single control-connection disconnect does not stop the Server."
+"``0`` still means an OS-assigned port while the instance is running. A send "
+"retry that has already started may finish its current in-flight bind or "
+"connect, but once stop wins no later retry binds, connects or reborrows; the "
+"current operation closes its socket and returns its real loan once. A live "
+"Server keeps its existing retry, same-registration reborrow and fixed-port "
+"fallback behavior. A manual range with outstanding loans stays registered "
+"until the last loan is returned. A single control-connection disconnect does "
+"not stop the Server."
 msgstr ""
 "在伺服器上，`stop()` 對埠分配是終止狀態。自動與手動模式下，等待中與之後的 ``palloc()`` 呼叫都傳回 "
 "``None``，等待本機埠的檔案、公鑰與轉送工作會取消，不再綁定或連線；執行個體仍在執行時，``0`` "
-"仍表示由作業系統分配埠。有未歸還手動借用的手動範圍會保持登記，直到最後一筆借用歸還。單一控制連線中斷不會停止伺服器。"
+"仍表示由作業系統分配埠。已經開始的傳送重試可以完成目前進行中的綁定或連線，但停止勝出後，後續重試不會再次綁定、連線或重新借用；目前操作會關閉 "
+"socket "
+"並歸還一次真實借用。仍在執行的伺服器保留原有的重試、同登記內重借與固定埠回退行為。有未歸還手動借用的手動範圍會保持登記，直到最後一筆借用歸還。單一控制連線中斷不會停止伺服器。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:678
 #: adc12fbf03ce435da00c34425cf4808f

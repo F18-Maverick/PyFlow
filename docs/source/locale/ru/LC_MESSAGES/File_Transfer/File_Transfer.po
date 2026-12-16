@@ -1705,23 +1705,34 @@ msgstr ""
 "Подробную информацию о распределении портов см. в разделах API "
 "распределения портов в этих документах."
 
-#: ../../source/File_Transfer/File_Transfer.rst:671
-#: c1d192b031ff461c803271d7952b934e
+#: ../../source/File_Transfer/File_Transfer.rst:687
+#: 4fa61f88283143a8821c9a43fbb2a6ae
 msgid ""
 "On the Server, `stop()` is terminal for port allocation. Waiting and later "
 "``palloc()`` calls return ``None`` in both modes, and file, public-key and "
 "relay work waiting for a local port cancels without binding or connecting; "
-"``0`` still means an OS-assigned port while the instance is running. A "
-"manual range with outstanding loans stays registered until the last loan is "
-"returned. A single control-connection disconnect does not stop the Server."
+"``0`` still means an OS-assigned port while the instance is running. A send "
+"retry that has already started may finish its current in-flight bind or "
+"connect, but once stop wins no later retry binds, connects or reborrows; the "
+"current operation closes its socket and returns its real loan once. A live "
+"Server keeps its existing retry, same-registration reborrow and fixed-port "
+"fallback behavior. A manual range with outstanding loans stays registered "
+"until the last loan is returned. A single control-connection disconnect does "
+"not stop the Server."
 msgstr ""
 "На сервере `stop()` переводит выделение портов в конечное состояние. В обоих "
 "режимах ожидающие и последующие вызовы ``palloc()`` возвращают ``None``, а "
 "работа с файлами, открытыми ключами и ретрансляцией, ожидающая локальный "
 "порт, отменяется без привязки или подключения; пока экземпляр работает, "
-"``0`` по-прежнему означает порт, назначенный ОС. Ручной диапазон с "
-"незавершёнными займами остаётся зарегистрированным до возврата последнего "
-"займа. Отключение одного управляющего соединения не останавливает сервер."
+"``0`` по-прежнему означает порт, назначенный ОС. Уже начатая повторная "
+"попытка отправки может завершить текущую привязку или подключение, но после "
+"победы остановки последующие попытки не выполняют привязку, подключение или "
+"повторный заём. Текущая операция закрывает сокет и возвращает реальный заём "
+"один раз. Работающий сервер сохраняет существующие повторные попытки, "
+"повторный заём в той же регистрации и резервный выбор фиксированного порта. "
+"Ручной диапазон с незавершёнными займами остаётся зарегистрированным до "
+"возврата последнего займа. Отключение одного управляющего соединения не "
+"останавливает сервер."
 
 #: ../../source/File_Transfer/File_Transfer.rst:678
 #: adc12fbf03ce435da00c34425cf4808f

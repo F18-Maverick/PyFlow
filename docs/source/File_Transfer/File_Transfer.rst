@@ -687,9 +687,13 @@ Two modes are available:
 On the Server, `stop()` is terminal for port allocation. Waiting and later
 ``palloc()`` calls return ``None`` in both modes, and file, public-key and relay
 work waiting for a local port cancels without binding or connecting; ``0`` still
-means an OS-assigned port while the instance is running. A manual range with
-outstanding loans stays registered until the last loan is returned. A single
-control-connection disconnect does not stop the Server.
+means an OS-assigned port while the instance is running. A send retry that has
+already started may finish its current in-flight bind or connect, but once stop
+wins no later retry binds, connects or reborrows; the current operation closes
+its socket and returns its real loan once. A live Server keeps its existing
+retry, same-registration reborrow and fixed-port fallback behavior. A manual
+range with outstanding loans stays registered until the last loan is returned.
+A single control-connection disconnect does not stop the Server.
 
 On the Server, a manual borrow trial-binds its candidate on the server
 address without holding the loan lock and skips privileged or temporarily
