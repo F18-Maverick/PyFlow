@@ -1695,6 +1695,35 @@ msgstr ""
 "待受が終了すると、リスナーソケットが閉じて現在の借用を返却します。受け入れたデータソケットとその本文スレッドはその借用を所有しません。リスナーの起動、要求検証、ポート告知、接続受け入れ、本文スレッドの引き継ぎに失敗すると、リスナーを閉じて借用を返却し、本文スレッドの引き継ぎ失敗では受信レコードも解放します。自動モードと固定番号は、ポート "
 "``0`` へのバインドと ``getsockname()`` からのポート告知を含む従来のリスナーフォールバックを維持します。"
 
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: acb0e713a3a64602b0737be71effef3f
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback, and that original fixed number is returned through the "
+"old ``pfree`` hook. The downstream target connections, the forwarded "
+"target/FID mapping and the forwarding protocol are unchanged."
+msgstr ""
+"サーバーのネイティブ転送アップストリームリスナーは、利用可能な場合は転送リレーの実際の手動借用を使用します。リスナーは借用の排他規則でバインドし、実際のバインドが競合に負けた場合はポート "
+"``0`` を使用せず、その借用を返却して同じ登録内で再借用します。4 トークンの応答は実際の待受ポートを告知します。自動モードおよびカスタムまたは代替 "
+"``palloc`` フックが返す固定番号は従来のフォールバックを維持し、その元の固定番号は従来の ``pfree`` "
+"フックで返却されます。ダウンストリームのターゲット接続、転送先/FID の対応、転送プロトコルは変更されません。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"再生のために再び開かれる転送アップストリームリスナーは、初回転送と同じ手動借用、同じ登録内での再借用、実際のポート告知の規則に従います。再生はアップストリームと子 "
+"FID、ルートの完了済み集合、ダウンストリームプロトコルを変更せずに維持します。"
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

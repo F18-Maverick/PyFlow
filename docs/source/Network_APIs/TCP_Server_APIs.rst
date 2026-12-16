@@ -1142,11 +1142,10 @@ source port rather than falling back to port ``0``. Automatic mode and fixed
 numbers returned by a custom ``palloc`` hook keep their previous direct-bind
 behavior. A fixed nonzero source port that is not a real manual loan, including
 one passed to a low-level ``file_transfer_mode`` call, still retries from an
-OS-assigned source port on a local bind or connect conflict. Relay listeners
-keep their separate fallback rules: a conflicting relay listener bind can bind
-port ``0`` and advertise the actual port returned by ``getsockname()``, and an
-allocated relay listener port remains reserved until cleanup releases the
-original ``palloc`` value.
+OS-assigned source port on a local bind or connect conflict. The Server's native
+relay-upload listener uses the forwarding relay's real manual loan and actual
+upstream port; automatic and fixed-allocator fallback remain as described in
+:doc:`../File_Transfer/File_Transfer`.
 
 For built-in Server file, folder, multiple-file, public-key and resume receives,
 a real manual borrow is also owned by the receive operation. The low-level

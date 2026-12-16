@@ -1682,6 +1682,36 @@ msgstr ""
 "수신 레코드도 해제합니다. 자동 모드와 고정 번호는 포트 ``0`` 바인딩과 ``getsockname()``의 포트 알림을 포함한 이전 "
 "리스너 폴백을 유지합니다."
 
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: acb0e713a3a64602b0737be71effef3f
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback, and that original fixed number is returned through the "
+"old ``pfree`` hook. The downstream target connections, the forwarded "
+"target/FID mapping and the forwarding protocol are unchanged."
+msgstr ""
+"서버의 네이티브 전달 업스트림 리스너는 사용 가능한 경우 전달 릴레이의 실제 수동 대출을 사용합니다. 리스너는 대출의 배타적 규칙으로 "
+"바인딩하며, 실제 바인딩이 경쟁에서 패하면 포트 ``0``을 사용하지 않고 그 대출을 반환하고 같은 등록 범위에서 다시 빌립니다. 4토큰 "
+"응답은 실제 수신 포트를 알립니다. 자동 모드와 사용자 정의 또는 대체 ``palloc`` 훅이 반환하는 고정 번호는 기존 폴백을 "
+"유지하며, 그 원래 고정 번호는 기존 ``pfree`` 훅으로 반환됩니다. 다운스트림 대상 연결, 전달 대상/FID 매핑, 전달 "
+"프로토콜은 변경되지 않습니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"재생을 위해 다시 열리는 전달 업스트림 리스너는 최초 전달과 같은 수동 대출, 같은 등록 범위 내 재대출, 실제 포트 알림 규칙을 "
+"따릅니다. 재생은 업스트림 및 자식 FID, 경로의 완료 집합, 다운스트림 프로토콜을 변경하지 않고 유지합니다."
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

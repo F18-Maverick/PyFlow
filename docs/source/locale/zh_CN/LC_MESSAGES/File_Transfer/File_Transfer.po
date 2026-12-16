@@ -1581,6 +1581,33 @@ msgstr ""
 "及其正文线程不拥有该借用。监听器启动、请求校验、端口公告、接入和正文线程交接失败时，监听器关闭并归还借用；正文线程交接失败还会释放接收记录。自动模式和固定号码保持原有的监听回退，包括绑定端口 "
 "``0`` 并公告 ``getsockname()`` 返回的端口。"
 
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: acb0e713a3a64602b0737be71effef3f
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback, and that original fixed number is returned through the "
+"old ``pfree`` hook. The downstream target connections, the forwarded "
+"target/FID mapping and the forwarding protocol are unchanged."
+msgstr ""
+"服务器原生转发上行监听在可用时使用转发中继的真实手动借用。监听器使用借用的独占规则绑定；如果实际绑定竞争失败，会归还该借用并在同一登记内重新借用，而不是使用端口 "
+"``0``；四 token 回复公告实际监听端口。自动模式以及自定义或替代 ``palloc`` "
+"钩子返回的固定号码保持原有回退，且该原始固定号码仍通过旧的 ``pfree`` 钩子归还。下行目标连接、转发的目标/FID 映射和转发协议均未改变。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"为重放重新打开的转发上行监听遵循与首次转发相同的手动借用、同登记重借和实际端口公告规则。重放保留上游和子 FID、路由已完成集合以及下行协议不变。"
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

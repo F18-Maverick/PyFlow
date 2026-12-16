@@ -118,6 +118,16 @@ fields and trailing FID; public-key requests use ``/crypto_pub_key <fid>``.
 The listener replies with exactly four tokens:
 ``/server_file_transfer_port <port> <fid> <stamp>``.
 
+The Server's native relay-upload listener uses the forwarding relay's real
+manual loan when one is available. The listener binds with the loan's exclusive
+rule and, if the actual bind loses a race, returns that loan and reborrows in
+the same registration instead of using port ``0``; the four-token reply
+advertises the actual listening port. Automatic mode and fixed numbers returned
+by a custom or replacement ``palloc`` hook keep the previous fallback, and that
+original fixed number is returned through the old ``pfree`` hook. The downstream
+target connections, the forwarded target/FID mapping and the forwarding
+protocol are unchanged.
+
 Dispatch matches the actual control socket and FID, not an address alone. Each
 relay target has an independent registration. The relay source allocates its
 upstream FID and sends ``/forward_item <kind> fid=<upstream_fid> [resume=<offset>]
@@ -1001,6 +1011,11 @@ The temporary connections of a transfer are resumed after a disconnect:
   and total size, then writes its retained full path, including nested folder
   items. A size mismatch preserves the partial file. No new-ID/path alias or old
   resume command is used.
+
+The relay-upload listener reopened for a replay follows the same manual-loan,
+same-registration reborrow and actual-port announcement rules as a first
+forward. Replay keeps the upstream and child FIDs, the route's completed set
+and the downstream protocol unchanged.
 
 On the server, each upstream fid has one authoritative route containing its
 original sender, full accepted ``receiver -> downstream fid`` mapping, and
