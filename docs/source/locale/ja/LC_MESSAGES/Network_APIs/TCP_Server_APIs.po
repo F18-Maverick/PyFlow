@@ -1383,13 +1383,26 @@ msgid ""
 " allocated."
 msgstr ""
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:771
-#: d23ff87180c44746b62528903a34cdb5
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:981
+#: 0843a4e8fe6141ee813340df19289dc9
 msgid ""
-"``create_temporary_client`` returns ``(client_socket, thread, "
-"stop_event)``: the connected socket, the receiver thread and an event "
-"whose ``set()`` ends that thread."
+"``create_temporary_client`` returns ``(client_socket, thread, stop_event)``: "
+"the connected socket, the receiver thread and an event whose ``set()`` ends "
+"that thread. The receiver is delivered only after its worker thread starts "
+"and that success is published under the stop state, before this method "
+"returns; ``on_data`` is not called before publication. If ``stop()`` wins "
+"before publication, creation raises ``RuntimeError``, the receiver exits, "
+"and the socket and real manual loan are cleaned up once. If publication "
+"wins, the socket remains usable through a later ``stop()`` even if "
+"``stop()`` runs before creation returns, and the holder controls reads, "
+"writes and the final close."
 msgstr ""
+"``create_temporary_client`` は ``(client_socket, thread, stop_event)`` "
+"を返します。接続済みソケット、受信スレッド、およびその ``set()`` "
+"がスレッドを終了させるイベントです。受信側はワーカースレッドが開始され、その成功が停止状態の下でこのメソッドの戻り値より前に公開された場合にのみ交付されます。``on_data`` "
+"は公開前に呼ばれません。公開前に ``stop()`` が勝った場合、作成は ``RuntimeError`` "
+"を発生させ、受信側は終了し、ソケットと実際の手動借用は 1 回だけクリーンアップされます。公開が勝った場合、作成が戻る前に ``stop()`` "
+"が実行されてもソケットは後続の ``stop()`` を通じて使用可能なままで、保持者が読み取り、書き込み、最終的なクローズを制御します。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:778
 #: c14e33129d3b41ee8c1dac7189f0408d

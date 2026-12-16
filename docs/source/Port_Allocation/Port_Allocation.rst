@@ -519,10 +519,18 @@ exactly once when the socket and its last ``makefile()`` stream close. EOF, a
 receiver error, explicit close and ``stop_event`` close the socket; an open
 stream can defer the return. Socket-creation, bind, connect and
 receiver-thread-start failures close the socket and return the loan still held.
-The receiver thread closes the socket on every exit, and ``stop_event`` only
-requests exit, so join the thread and check the loan record before reusing the
-number. The actual source port is the socket's ``getsockname()`` port. A manual
-socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
+The receiver is delivered only after its worker thread starts and successful
+delivery is published under the same stop state used by ``stop()``, before
+``create_temporary_client`` returns; ``on_data`` is not called before
+publication. If ``stop()`` wins before publication, creation raises
+``RuntimeError``, the receiver exits, and the socket and real loan are cleaned
+up once. If publication wins, the socket remains usable through a later
+``stop()`` even if ``stop()`` runs before creation returns, and its holder
+controls further reads, writes and the final close. The receiver thread closes
+the socket on every exit, and ``stop_event`` only requests exit, so join the
+thread and check the loan record before reusing the number. The actual source
+port is the socket's ``getsockname()`` port. A manual socket rejects ``dup()``,
+``detach()`` and, where available, ``share()``.
 
 **File and public-key sends use the operation loan**
 

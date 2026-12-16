@@ -980,7 +980,13 @@ permission failure propagates from ``palloc``.
 
 ``create_temporary_client`` returns ``(client_socket, thread, stop_event)``:
 the connected socket, the receiver thread and an event whose ``set()`` ends
-that thread.
+that thread. The receiver is delivered only after its worker thread starts and
+that success is published under the stop state, before this method returns;
+``on_data`` is not called before publication. If ``stop()`` wins before
+publication, creation raises ``RuntimeError``, the receiver exits, and the
+socket and real manual loan are cleaned up once. If publication wins, the socket
+remains usable through a later ``stop()`` even if ``stop()`` runs before creation
+returns, and the holder controls reads, writes and the final close.
 
 With ``bind_port`` omitted or ``None``, ``create_temporary_client`` follows the
 instance allocation policy. Manual mode calls ``palloc()``, waits for a usable

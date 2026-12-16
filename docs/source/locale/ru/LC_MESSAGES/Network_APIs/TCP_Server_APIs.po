@@ -1500,13 +1500,30 @@ msgid ""
 " allocated."
 msgstr ""
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:771
-#: d23ff87180c44746b62528903a34cdb5
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:981
+#: 0843a4e8fe6141ee813340df19289dc9
 msgid ""
-"``create_temporary_client`` returns ``(client_socket, thread, "
-"stop_event)``: the connected socket, the receiver thread and an event "
-"whose ``set()`` ends that thread."
+"``create_temporary_client`` returns ``(client_socket, thread, stop_event)``: "
+"the connected socket, the receiver thread and an event whose ``set()`` ends "
+"that thread. The receiver is delivered only after its worker thread starts "
+"and that success is published under the stop state, before this method "
+"returns; ``on_data`` is not called before publication. If ``stop()`` wins "
+"before publication, creation raises ``RuntimeError``, the receiver exits, "
+"and the socket and real manual loan are cleaned up once. If publication "
+"wins, the socket remains usable through a later ``stop()`` even if "
+"``stop()`` runs before creation returns, and the holder controls reads, "
+"writes and the final close."
 msgstr ""
+"``create_temporary_client`` возвращает ``(client_socket, thread, "
+"stop_event)``: подключённый сокет, поток приёма и событие, ``set()`` "
+"которого завершает этот поток. Приёмник передаётся только после запуска его "
+"рабочего потока, когда успешная передача опубликована под состоянием "
+"остановки, до возврата этого метода; ``on_data`` не вызывается до "
+"публикации. Если до публикации побеждает ``stop()``, создание выбрасывает "
+"``RuntimeError``, приёмник завершается, а сокет и реальный ручной заём "
+"очищаются один раз. Если побеждает публикация, сокет остаётся доступным "
+"через последующий ``stop()``, даже если ``stop()`` запускается до возврата "
+"создания, и владелец управляет чтением, записью и окончательным закрытием."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:778
 #: c14e33129d3b41ee8c1dac7189f0408d

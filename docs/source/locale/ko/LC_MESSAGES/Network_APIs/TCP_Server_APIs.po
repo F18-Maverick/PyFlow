@@ -1361,13 +1361,26 @@ msgid ""
 " allocated."
 msgstr ""
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:771
-#: d23ff87180c44746b62528903a34cdb5
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:981
+#: 0843a4e8fe6141ee813340df19289dc9
 msgid ""
-"``create_temporary_client`` returns ``(client_socket, thread, "
-"stop_event)``: the connected socket, the receiver thread and an event "
-"whose ``set()`` ends that thread."
+"``create_temporary_client`` returns ``(client_socket, thread, stop_event)``: "
+"the connected socket, the receiver thread and an event whose ``set()`` ends "
+"that thread. The receiver is delivered only after its worker thread starts "
+"and that success is published under the stop state, before this method "
+"returns; ``on_data`` is not called before publication. If ``stop()`` wins "
+"before publication, creation raises ``RuntimeError``, the receiver exits, "
+"and the socket and real manual loan are cleaned up once. If publication "
+"wins, the socket remains usable through a later ``stop()`` even if "
+"``stop()`` runs before creation returns, and the holder controls reads, "
+"writes and the final close."
 msgstr ""
+"``create_temporary_client``는 ``(client_socket, thread, stop_event)``를 반환합니다. "
+"연결된 소켓, 수신 스레드, 그리고 그 ``set()``이 스레드를 종료시키는 이벤트입니다. 수신자는 작업 스레드가 시작되고 그 성공이 "
+"중지 상태에서 이 메서드가 반환되기 전에 게시된 경우에만 전달됩니다. ``on_data``는 게시 전에 호출되지 않습니다. 게시 전에 "
+"``stop()``이 이기면 생성은 ``RuntimeError``를 발생시키고 수신자는 종료되며 소켓과 실제 수동 대출은 한 번 "
+"정리됩니다. 게시가 이기면 생성이 반환되기 전에 ``stop()``이 실행되어도 소켓은 이후의 ``stop()``을 통해 계속 사용할 수 "
+"있으며 보유자가 읽기, 쓰기, 최종 닫기를 제어합니다."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:778
 #: c14e33129d3b41ee8c1dac7189f0408d

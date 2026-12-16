@@ -4914,6 +4914,14 @@ class TCP_Server_Base:  # TCP server class
         The actual source port is the socket's ``getsockname()`` port. A manual
         socket rejects descriptor transfer with ``dup()``, ``detach()`` and,
         where available, ``share()``.
+        The receiver thread starts behind the server stop state; delivery means
+        its worker started and success was published before this method returns.
+        ``on_data`` is not called before publication. If `stop` wins before
+        publication, this method raises ``RuntimeError``, the receiver exits,
+        and the socket and its real manual loan are cleaned up once. If
+        publication wins, the socket remains usable through a later `stop` even
+        if `stop` runs before this method returns; its holder controls reads,
+        writes and the final close.
 
         Args:
             server_host (str): Host to connect to.
@@ -4930,9 +4938,9 @@ class TCP_Server_Base:  # TCP server class
                 its last ``makefile()`` stream.
 
         Raises:
-            RuntimeError: If the server has stopped, including with an explicit
-                ``bind_port``, or if a borrow is cancelled or no port can be
-                allocated.
+            RuntimeError: If the server has stopped or `stop` wins before the
+                receiver is published, including with an explicit ``bind_port``,
+                or if a borrow is cancelled or no port can be allocated.
             PermissionError: If manual allocation has no unprivileged data
                 candidate left.
             OSError: If the socket cannot be created or bound, or if connect
