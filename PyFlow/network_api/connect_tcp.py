@@ -6527,13 +6527,14 @@ class TCP_Server_Base:  # TCP server class
             file_name (str): Value used by the operation.
         """
         try:
-            file_transfer_server_port = self.palloc()
+            file_transfer_server_port, loan = self._borrow_transfer_port()
         except PermissionError:
             self._log("file transfer receive stopped: no permitted local port")
             return
         if file_transfer_server_port is None:
             self._log("file transfer receive cancelled: no local port")
             return
+        manual = loan.port is not None
         try:
             self.file_transfer_mode_recv(
                 self.host,
@@ -6546,7 +6547,11 @@ class TCP_Server_Base:  # TCP server class
                 peer=_peer_from_text(client_id),  # the sender a resume is asked to continue from
             )
         finally:
-            self.pfree(file_transfer_server_port)
+            self._restore_transfer_binding(loan)
+            if manual:
+                loan.release()
+            else:
+                self.pfree(file_transfer_server_port)
 
     def file_transfer_mode_recv(
         self,
@@ -6574,6 +6579,7 @@ class TCP_Server_Base:  # TCP server class
         Returns:
             None: after the leg starts or finishes.
         """
+        loan = self._take_bind_loan(server_file_port)
         file_running = True
         client_file_socket = None
         server_file_socket = None
@@ -6811,38 +6817,51 @@ class TCP_Server_Base:  # TCP server class
                 self._release_transfer_socket(progress_fid, client_file_socket)
                 self._transfer_handshakes.release_socket(client_socket, client_file_socket)
 
-        server_file_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_file_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        file_transfer_server_port = _bind_local_port_with_fallback(
-            server_file_socket,
-            (server_file_address, server_file_port),
-            self._log,
-            "file transfer listener",
-        )
-        command_part = shlex.split(command)
+        server_file_socket = None
         try:
-            file_client_id = int(command_part[-1])
-            if file_client_id < 0:
-                raise ValueError
-        except (IndexError, ValueError):
-            server_file_socket.close()
-            return
-        progress_fid = _transfer_fid(command_part)  # keys this leg in file_recv_progress
-        resume_entry = _resumable_entry(self.file_recv_progress, progress_fid, peer, command_part)
-        destination_path = _parse_destination_path(command_part)
-        stamp = self._crypto_transfer_stamp(
-            client_socket, force_plain=command_part[0] == "/crypto_pub_key"
-        )
-        transfer_server_port_msg = _transfer_port_announcement(
-            file_transfer_server_port, file_client_id, stamp
-        )
-        server_file_socket.listen(1)
-        if resume_entry is not None:
-            # the sender answers this resume with /file; its connection is the continued leg
-            server_file_socket.settimeout(RESUME_ACCEPT_TIMEOUT)
-        receive_record = _claim_receive(self, progress_fid, client_socket, server_file_socket)
-        if progress_fid is not None and receive_record is None:
-            server_file_socket.close()
+            server_file_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            if loan is not None:
+                if loan.bind(server_file_socket) is None:
+                    return
+                file_transfer_server_port = server_file_socket.getsockname()[1]
+            else:
+                server_file_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                file_transfer_server_port = _bind_local_port_with_fallback(
+                    server_file_socket,
+                    (server_file_address, server_file_port),
+                    self._log,
+                    "file transfer listener",
+                )
+            command_part = shlex.split(command)
+            try:
+                file_client_id = int(command_part[-1])
+                if file_client_id < 0:
+                    raise ValueError
+            except (IndexError, ValueError):
+                server_file_socket.close()
+                return
+            progress_fid = _transfer_fid(command_part)  # keys this leg in file_recv_progress
+            resume_entry = _resumable_entry(self.file_recv_progress, progress_fid, peer, command_part)
+            destination_path = _parse_destination_path(command_part)
+            stamp = self._crypto_transfer_stamp(
+                client_socket, force_plain=command_part[0] == "/crypto_pub_key"
+            )
+            transfer_server_port_msg = _transfer_port_announcement(
+                file_transfer_server_port, file_client_id, stamp
+            )
+            server_file_socket.listen(1)
+            if resume_entry is not None:
+                # the sender answers this resume with /file; its connection is the continued leg
+                server_file_socket.settimeout(RESUME_ACCEPT_TIMEOUT)
+            receive_record = _claim_receive(self, progress_fid, client_socket, server_file_socket)
+            if progress_fid is not None and receive_record is None:
+                server_file_socket.close()
+                return
+        except Exception as e:
+            if server_file_socket is not None:
+                server_file_socket.close()
+            self._log(f"file transfer listener setup error: {e}")
+            self._log_exc()
             return
         handed_off = False
         try:
@@ -6861,19 +6880,19 @@ class TCP_Server_Base:  # TCP server class
             self._register_transfer_socket(progress_fid, client_file_socket)
             _bind_transfer_control(self, progress_fid, client_socket, client_file_socket, 0, 1)
             if resume_entry is not None:
-                handed_off = True
                 threading.Thread(
                     target=file_transfer_client_recv, args=(client_id,), daemon=True
                 ).start()
+                handed_off = True
             else:
                 is_open_file_transfer = setting_file_save_path()
                 if is_open_file_transfer == None:
                     pass
                 else:
-                    handed_off = True
                     threading.Thread(
                         target=file_transfer_client_recv, args=(client_id,), daemon=True
                     ).start()
+                    handed_off = True
         except socket.timeout:
             self._log(
                 f"resume: {client_id} did not continue transfer {progress_fid}, "
@@ -6886,6 +6905,8 @@ class TCP_Server_Base:  # TCP server class
         finally:
             server_file_socket.close()
             self._transfer_handshakes.release_socket(client_socket, server_file_socket)
+            if loan is not None:
+                loan.release()
             if not handed_off:
                 if client_file_socket is not None:
                     self._release_transfer_socket(progress_fid, client_file_socket)
