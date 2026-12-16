@@ -2188,17 +2188,17 @@ msgstr ""
 "をバインドせずにキャンセルされます。手動で割り当てた範囲は、手動貸出が残っていない場合にのみ停止時に解放されます。それ以外の場合、最後の有効な "
 "`pfree` が解放します。インスタンスは再起動できず、制御接続が 1 本切断されても停止ではありません。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:948
-#: 0292e969bf2c4b62b98513ba6559ede6
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
+#: 9d3fa906d1824963859acfbc5df222c2
 msgid ""
 "Both temporary entry points raise ``RuntimeError`` after `stop()`, even when "
 "an explicit port is supplied. A temporary listener or client already "
-"returned to its holder is not closed by `stop()`; the holder stops it "
+"delivered to its holder is not closed by `stop()`; the holder stops it "
 "through its event or closes the socket. `stop()` does not wait for unrelated "
 "extensions."
 msgstr ""
 "両方の一時エントリポイントは、明示的なポートが指定された場合でも、`stop()` 後に ``RuntimeError`` "
-"を発生させます。すでに保持者に返された一時リスナーまたはクライアントは `stop()` "
+"を発生させます。すでに保持者に交付された一時リスナーまたはクライアントは `stop()` "
 "によって閉じられません。保持者はそのイベントで停止するか、ソケットを閉じます。`stop()` は無関係な拡張を待ちません。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:156
@@ -2288,21 +2288,30 @@ msgid ""
 msgstr ""
 "`create_bound_socket`"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:949
-#: 7bf6f51f286e4bdba8d3f05b17d3d7f8
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:954
+#: aac6f66c5f434f45aa255ae36fb8a59e
 msgid ""
 "``create_temporary_server`` returns ``(port, thread, stop_event)``: the "
 "actual listening port, the accept-loop thread and an event that requests the "
-"loop to stop. Setting the event does not synchronously close the socket; "
-"join the thread and verify the port can be bound and the loan record before "
-"reusing the number. Passing ``port=None`` (or omitting it) uses ``palloc()`` "
-"and raises ``RuntimeError`` if no port can be allocated. If the bind port is "
-"``0`` (explicitly or via ``palloc()``), the returned port is the nonzero "
-"port chosen by the OS."
+"loop to stop. The listener is delivered only after its worker thread starts "
+"and that success is published under the stop state, before this method "
+"returns; the handler is not called before publication. If ``stop()`` wins "
+"before publication, creation raises ``RuntimeError``, the worker exits, and "
+"the socket and real manual loan are cleaned up once. If publication wins, "
+"the listener remains with its holder even if ``stop()`` runs before creation "
+"returns, and a later ``stop()`` does not close it. Setting the event does "
+"not synchronously close the socket; join the thread and verify the port can "
+"be bound and the loan record before reusing the number. Passing "
+"``port=None`` (or omitting it) uses ``palloc()`` and raises ``RuntimeError`` "
+"if no port can be allocated. If the bind port is ``0`` (explicitly or via "
+"``palloc()``), the returned port is the nonzero port chosen by the OS."
 msgstr ""
 "``create_temporary_server`` は ``(port, thread, stop_event)`` "
 "を返します。実際の待受ポート、accept "
-"ループのスレッド、およびループの停止を要求するイベントです。イベントを設定してもソケットは同期的に閉じられません。スレッドが終了し、ポートを再バインドでき、借用レコードが更新されたことを確認してから番号を再利用してください。``port=None``（または省略）を渡すと "
+"ループのスレッド、およびループの停止を要求するイベントです。リスナーはワーカースレッドが開始され、その成功が停止状態の下でこのメソッドの戻り値より前に公開された場合にのみ交付されます。ハンドラーは公開前に呼ばれません。公開前に "
+"``stop()`` が勝った場合、作成は ``RuntimeError`` を発生させ、ワーカーは終了し、ソケットと実際の手動借用は 1 "
+"回だけクリーンアップされます。公開が勝った場合、リスナーは作成が戻る前に ``stop()`` が実行されても保持者に残り、後続の ``stop()`` "
+"はそれを閉じません。イベントを設定してもソケットは同期的に閉じられません。スレッドが終了し、ポートを再バインドでき、借用レコードが更新されたことを確認してから番号を再利用してください。``port=None``（または省略）を渡すと "
 "``palloc()`` を使用し、割り当て可能なポートがない場合は ``RuntimeError`` を発生させます。バインドポートが "
 "``0``（明示的または ``palloc()`` 経由）の場合、返されるポートは OS が選択した非ゼロのポートです。"
 

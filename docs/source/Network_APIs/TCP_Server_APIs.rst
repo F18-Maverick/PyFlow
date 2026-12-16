@@ -953,12 +953,18 @@ are defined as:
 
 ``create_temporary_server`` returns ``(port, thread, stop_event)``: the actual
 listening port, the accept-loop thread and an event that requests the loop to
-stop. Setting the event does not synchronously close the socket; join the
-thread and verify the port can be bound and the loan record before reusing the
-number. Passing ``port=None`` (or omitting it) uses ``palloc()`` and raises
-``RuntimeError`` if no port can be allocated. If the bind port is ``0``
-(explicitly or via ``palloc()``), the returned port is the nonzero port chosen
-by the OS.
+stop. The listener is delivered only after its worker thread starts and that
+success is published under the stop state, before this method returns; the
+handler is not called before publication. If ``stop()`` wins before publication,
+creation raises ``RuntimeError``, the worker exits, and the socket and real
+manual loan are cleaned up once. If publication wins, the listener remains with
+its holder even if ``stop()`` runs before creation returns, and a later
+``stop()`` does not close it. Setting the event does not synchronously close the
+socket; join the thread and verify the port can be bound and the loan record
+before reusing the number. Passing ``port=None`` (or omitting it) uses
+``palloc()`` and raises ``RuntimeError`` if no port can be allocated. If the
+bind port is ``0`` (explicitly or via ``palloc()``), the returned port is the
+nonzero port chosen by the OS.
 
 Only an omitted or ``None`` port can borrow a manual loan. Explicit ``0`` and
 nonzero ports never borrow or return a loan, even when the number is already
@@ -998,7 +1004,7 @@ the number. The socket's actual source port is its ``getsockname()`` port. A
 manual socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
 
 Both temporary entry points raise ``RuntimeError`` after `stop()`, even when
-an explicit port is supplied. A temporary listener or client already returned
+an explicit port is supplied. A temporary listener or client already delivered
 to its holder is not closed by `stop()`; the holder stops it through its event
 or closes the socket. `stop()` does not wait for unrelated extensions.
 

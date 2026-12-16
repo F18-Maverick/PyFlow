@@ -487,13 +487,19 @@ reborrow in the same registration.
 A manually borrowed listener uses the exclusive local-binding rules (it does
 not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes
 the socket and returns it exactly once on normal or abnormal exit. Socket
-creation, bind, listen or thread-start failures, and a stop before delivery,
-close the socket and return the loan still held. Setting ``stop_event`` only
-requests exit: join the thread and verify the port can be bound and the loan
-record before reusing the number. A delivered listener is not closed by the
-server's ``stop()``; the holder stops it with the event. An explicit caller loan
-remains with the caller when the listener exits. A cancelled borrow raises
-``RuntimeError``; a manual permission failure propagates from ``palloc``.
+creation, bind, listen or thread-start failures close the socket and return the
+loan still held. The listener is delivered only after its worker thread starts
+and successful delivery is published under the same stop state used by
+``stop()``, before ``create_temporary_server`` returns; the handler is not
+called before publication. If ``stop()`` wins before publication, creation
+raises ``RuntimeError``, the worker exits, and the socket and real loan are
+cleaned up once. If publication wins, the listener remains with its holder even
+if ``stop()`` runs before creation returns, and a later ``stop()`` does not
+close it. Setting ``stop_event`` only requests exit: join the thread and verify
+the port can be bound and the loan record before reusing the number. The holder
+stops a delivered listener with the event. An explicit caller loan remains with
+the caller when the listener exits. A cancelled borrow raises ``RuntimeError``;
+a manual permission failure propagates from ``palloc``.
 
 **Temporary outbound connections and their loans**
 

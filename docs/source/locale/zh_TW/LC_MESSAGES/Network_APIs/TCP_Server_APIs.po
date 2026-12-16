@@ -2045,16 +2045,16 @@ msgstr ""
 "``0``。只有在沒有手動借用殘留時，停止才會釋放手動分配的範圍；否則由最後一次有效的 `pfree` "
 "釋放。該執行個體不能重新啟動，單一控制連線中斷不等於停止。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:948
-#: 0292e969bf2c4b62b98513ba6559ede6
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
+#: 9d3fa906d1824963859acfbc5df222c2
 msgid ""
 "Both temporary entry points raise ``RuntimeError`` after `stop()`, even when "
 "an explicit port is supplied. A temporary listener or client already "
-"returned to its holder is not closed by `stop()`; the holder stops it "
+"delivered to its holder is not closed by `stop()`; the holder stops it "
 "through its event or closes the socket. `stop()` does not wait for unrelated "
 "extensions."
 msgstr ""
-"兩個臨時入口在 `stop()` 之後都會拋出 ``RuntimeError``，即使顯式提供了埠。已經傳回給持有者的臨時監聽器或用戶端不會被 "
+"兩個臨時入口在 `stop()` 之後都會拋出 ``RuntimeError``，即使顯式提供了埠。已經交付給持有者的臨時監聽器或用戶端不會被 "
 "`stop()` 關閉；持有者透過其事件停止它或關閉通訊端。`stop()` 不等待無關擴充。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:156
@@ -2141,23 +2141,31 @@ msgid ""
 msgstr ""
 "`create_bound_socket`"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:949
-#: 7bf6f51f286e4bdba8d3f05b17d3d7f8
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:954
+#: aac6f66c5f434f45aa255ae36fb8a59e
 msgid ""
 "``create_temporary_server`` returns ``(port, thread, stop_event)``: the "
 "actual listening port, the accept-loop thread and an event that requests the "
-"loop to stop. Setting the event does not synchronously close the socket; "
-"join the thread and verify the port can be bound and the loan record before "
-"reusing the number. Passing ``port=None`` (or omitting it) uses ``palloc()`` "
-"and raises ``RuntimeError`` if no port can be allocated. If the bind port is "
-"``0`` (explicitly or via ``palloc()``), the returned port is the nonzero "
-"port chosen by the OS."
+"loop to stop. The listener is delivered only after its worker thread starts "
+"and that success is published under the stop state, before this method "
+"returns; the handler is not called before publication. If ``stop()`` wins "
+"before publication, creation raises ``RuntimeError``, the worker exits, and "
+"the socket and real manual loan are cleaned up once. If publication wins, "
+"the listener remains with its holder even if ``stop()`` runs before creation "
+"returns, and a later ``stop()`` does not close it. Setting the event does "
+"not synchronously close the socket; join the thread and verify the port can "
+"be bound and the loan record before reusing the number. Passing "
+"``port=None`` (or omitting it) uses ``palloc()`` and raises ``RuntimeError`` "
+"if no port can be allocated. If the bind port is ``0`` (explicitly or via "
+"``palloc()``), the returned port is the nonzero port chosen by the OS."
 msgstr ""
 "``create_temporary_server`` 傳回 ``(port, thread, "
-"stop_event)``：實際監聽埠、接受迴圈執行緒，以及一個要求迴圈停止的事件。設定該事件不會同步關閉 "
-"socket；請等待執行緒結束，確認埠可重新綁定且借用記錄已更新後再重複使用該號碼。傳入 ``port=None``（或省略參數）會使用 "
-"``palloc()``，如果沒有可分配的埠則拋出 ``RuntimeError``。如果綁定埠為 ``0``（顯式指定或透過 "
-"``palloc()``），傳回的埠是由作業系統選擇的非零埠。"
+"stop_event)``：實際監聽埠、接受迴圈執行緒，以及一個要求迴圈停止的事件。監聽器僅在其工作執行緒啟動後，且成功交付在該方法傳回之前、停止狀態下發布，才算交付；handler "
+"在發布前不會被呼叫。如果 ``stop()`` 在發布前勝出，建立會拋出 ``RuntimeError``，工作執行緒退出，socket "
+"與真實手動借用只清理一次。如果發布勝出，即使 ``stop()`` 在建立傳回前執行，監聽器仍歸持有者，後續 ``stop()`` "
+"不會關閉它。設定該事件不會同步關閉 socket；請等待執行緒結束，確認埠可重新綁定且借用記錄已更新後再重複使用該號碼。傳入 "
+"``port=None``（或省略參數）會使用 ``palloc()``，如果沒有可分配的埠則拋出 ``RuntimeError``。如果綁定埠為 "
+"``0``（顯式指定或透過 ``palloc()``），傳回的埠是由作業系統選擇的非零埠。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:958
 #: aa9e264d00be416e95ba66380994c9a8

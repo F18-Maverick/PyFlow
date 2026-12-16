@@ -4788,7 +4788,14 @@ class TCP_Server_Base:  # TCP server class
         abnormal exit. Socket-creation, bind, listen and thread-start failures
         close the socket and return the loan still held. The returned port is
         the actual listening port, including an OS-assigned port and a manual
-        replacement.
+        replacement. The listener is delivered only after its worker thread
+        starts and that success is published under the stop state, before this
+        method returns. The handler is not called before publication. If
+        `stop` wins before publication, this method raises ``RuntimeError``,
+        the worker exits, and the listening socket and its real manual loan are
+        cleaned up once. If publication wins, the listener belongs to the
+        returned holder even if `stop` runs before this method returns; a later
+        `stop` does not close it.
 
         Args:
             handler (callable): ``handler(client_socket, address)`` started in its
@@ -4806,8 +4813,9 @@ class TCP_Server_Base:  # TCP server class
                 record before reusing the number.
 
         Raises:
-            RuntimeError: If the server has stopped, including with an explicit
-                port, or if a borrow is cancelled or no port can be allocated.
+            RuntimeError: If the server has stopped or `stop` wins before the
+                listener is published, including with an explicit port, or if a
+                borrow is cancelled or no port can be allocated.
             PermissionError: If manual allocation has no unprivileged data
                 candidate left.
             OSError: If the listener socket cannot be created or bound, or its
