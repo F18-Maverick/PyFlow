@@ -891,7 +891,7 @@ def test_send_file_preserves_os_and_fixed_port(make_server, monkeypatch, port):
     assert calls == [("transfer", port), ("pfree", port)]
 
 
-def _resume_server(make_server, monkeypatch):
+def _resume_server(make_server, monkeypatch, *, observe_pfree=True):
     server = make_server(35509)
     peer = ("127.0.0.1", 50000)
     control_socket = _DummyControlSocket()
@@ -905,7 +905,8 @@ def _resume_server(make_server, monkeypatch):
     monkeypatch.setattr(
         server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args))
     )
-    monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
+    if observe_pfree:
+        monkeypatch.setattr(server, "pfree", lambda port: calls.append(("pfree", port)))
 
     def run(instance, key, target, send, *, control_socket, forward=False):  # noqa: PLR0913
         with connect_tcp_module._sending_transfer(
@@ -1036,6 +1037,120 @@ def test_forward_relay_preserves_os_and_fixed_port(make_server, monkeypatch, por
     assert errors
     assert fid not in server._receive_transfers
     assert (target, 8) not in server._forward_relays
+
+
+def test_receive_file_start_fixed_hook_keeps_unrelated_real_loan(
+    make_server, monkeypatch
+):
+    server = make_server(35509)
+    unrelated = server.palloc()
+    try:
+        monkeypatch.setattr(server, "palloc", lambda: unrelated)
+        monkeypatch.setattr(server, "file_transfer_mode_recv", lambda *args, **kwargs: None)
+        server.file_transfer_server_recv_server_start(
+            "127.0.0.1:1", object(), "/file payload"
+        )
+        assert server.all_allocated_ports_list == [server.port, unrelated]
+    finally:
+        server.pfree(unrelated)
+
+
+def test_crypto_push_fixed_hook_keeps_unrelated_real_loan(make_server, monkeypatch):
+    server = make_server(35509)
+    unrelated = server.palloc()
+    handshakes = []
+    calls = []
+    try:
+        monkeypatch.setattr(server, "palloc", lambda: unrelated)
+        monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+        monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+        monkeypatch.setattr(
+            server,
+            "file_transfer_mode",
+            lambda *args, **kwargs: calls.append(args),
+        )
+        assert server._crypto_push_pub_to_client(
+            object(), ("127.0.0.1", 50000)
+        ) is True
+        assert calls
+        assert server.all_allocated_ports_list == [server.port, unrelated]
+    finally:
+        server.pfree(unrelated)
+
+
+def test_send_file_fixed_hook_keeps_unrelated_real_loan(make_server, monkeypatch):
+    server = make_server(35509)
+    unrelated = server.palloc()
+    client_address = ("127.0.0.1", 50000)
+    server.clients[client_address] = {"socket": _DummyControlSocket()}
+    handshakes = []
+    try:
+        monkeypatch.setattr(server, "palloc", lambda: unrelated)
+        monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+        monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+        monkeypatch.setattr(server, "file_transfer_mode", lambda *args, **kwargs: None)
+        message = f'/file "payload.bin" "({client_address[0]!r}, {client_address[1]})"'
+        server.file_transfer_server_recv_client_start(message, None)
+        assert server.all_allocated_ports_list == [server.port, unrelated]
+    finally:
+        server.pfree(unrelated)
+
+
+def test_resume_send_fixed_hook_keeps_unrelated_real_loan(make_server, monkeypatch):
+    server, peer, control_socket, fid, _handshakes, _calls = _resume_server(
+        make_server, monkeypatch, observe_pfree=False
+    )
+    unrelated = server.palloc()
+    try:
+        monkeypatch.setattr(server, "palloc", lambda: unrelated)
+        assert server._resume_on_socket(peer, fid, 0, control_socket) is True
+        assert server.all_allocated_ports_list == [server.port, unrelated]
+    finally:
+        server.pfree(unrelated)
+
+
+def test_forward_relay_fixed_hook_keeps_unrelated_real_loan(make_server, monkeypatch):
+    server = make_server(35509)
+    unrelated = server.palloc()
+    forwarder, originator, target, fid = _completed_relay(server)
+    binds = []
+    errors = []
+
+    def stop_after_bind(sock, local_address, log, label):
+        binds.append(local_address[1])
+        raise RuntimeError("stop after bind")
+
+    try:
+        monkeypatch.setattr(server, "palloc", lambda: unrelated)
+        monkeypatch.setattr(
+            connect_tcp_module, "_bind_local_port_with_fallback", stop_after_bind
+        )
+        monkeypatch.setattr(
+            connect_tcp_module,
+            "_transfer_port_announcement",
+            lambda *args, **kwargs: "announce",
+        )
+        monkeypatch.setattr(
+            server,
+            "_forward_notify_error",
+            lambda sock, message, relay_fid: errors.append(message),
+        )
+        monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+        server._forward_relay(
+            forwarder,
+            originator,
+            "file",
+            "",
+            "payload.bin",
+            [target],
+            upstream_fid=fid,
+            resume_requested=True,
+        )
+        assert binds == [unrelated]
+        assert errors
+        assert server.all_allocated_ports_list == [server.port, unrelated]
+    finally:
+        server.pfree(unrelated)
 
 
 def test_stop_without_loans_releases_range_and_forbids_restart(make_server):
