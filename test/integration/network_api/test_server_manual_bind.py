@@ -4340,6 +4340,124 @@ def test_file_receive_manual_invalid_request_releases_loan(
     _assert_port_rebindable(server, port)
 
 
+def test_low_level_receive_propagates_fixed_address_error(make_server, monkeypatch):
+    server = make_server(35509)
+    real_socket = socket.socket
+    created = []
+    announcements = []
+    closed = []
+
+    class TrackingSocket(real_socket):
+        def close(self):
+            closed.append(self)
+            return super().close()
+
+    def tracking_socket(*args, **kwargs):
+        sock = TrackingSocket(*args, **kwargs)
+        created.append(sock)
+        return sock
+
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", tracking_socket)
+    monkeypatch.setattr(
+        server, "send_message", lambda *args, **kwargs: announcements.append(args) or True
+    )
+    with pytest.raises(OSError) as excinfo:
+        server.file_transfer_mode_recv(
+            "192.0.2.123",
+            39009,
+            object(),
+            "127.0.0.1:1",
+            None,
+            None,
+            '/file "address_error.bin" 0',
+        )
+    assert excinfo.value.errno == errno.EADDRNOTAVAIL
+    assert created and created[0] in closed
+    assert announcements == []
+
+
+def test_low_level_receive_propagates_os_port_bind_error(make_server, monkeypatch):
+    server = make_server(35509)
+    real_socket = socket.socket
+    created = []
+    closed = []
+    announcements = []
+
+    def failing_bind(sock, *args, **kwargs):
+        raise OSError(errno.EIO, "injected EIO")
+
+    class TrackingSocket(real_socket):
+        def close(self):
+            closed.append(self)
+            return super().close()
+
+    def tracking_socket(*args, **kwargs):
+        sock = TrackingSocket(*args, **kwargs)
+        created.append(sock)
+        return sock
+
+    monkeypatch.setattr(real_socket, "bind", failing_bind)
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", tracking_socket)
+    monkeypatch.setattr(
+        server, "send_message", lambda *args, **kwargs: announcements.append(args) or True
+    )
+    with pytest.raises(OSError) as excinfo:
+        server.file_transfer_mode_recv(
+            server.host,
+            0,
+            object(),
+            "127.0.0.1:1",
+            None,
+            None,
+            '/file "bind_error.bin" 0',
+        )
+    assert excinfo.value.errno == errno.EIO
+    assert created and created[0] in closed
+    assert announcements == []
+
+
+def test_low_level_receive_fixed_conflict_keeps_fallback(make_server, monkeypatch):
+    server = make_server(35509)
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind((server.host, 0))
+    blocker.listen(1)
+    blocked_port = blocker.getsockname()[1]
+    used_ports = []
+    listeners = []
+    announcements = []
+
+    def failing_listen(sock, *args, **kwargs):
+        used_ports.append(sock.getsockname()[1])
+        listeners.append(sock)
+        raise OSError(errno.EIO, "listen after fallback")
+
+    try:
+        monkeypatch.setattr(socket.socket, "listen", failing_listen)
+        monkeypatch.setattr(server, "_crypto_transfer_stamp", lambda *args, **kwargs: "plain")
+        monkeypatch.setattr(
+            server,
+            "send_message",
+            lambda *args, **kwargs: announcements.append(args) or True,
+        )
+        with pytest.raises(OSError) as excinfo:
+            server.file_transfer_mode_recv(
+                server.host,
+                blocked_port,
+                object(),
+                "127.0.0.1:1",
+                None,
+                None,
+                '/file "fallback.bin" 0',
+            )
+        assert excinfo.value.errno == errno.EIO
+        assert used_ports and used_ports[0] != blocked_port
+        assert used_ports[0] > 0
+        assert listeners[0].fileno() == -1
+        assert announcements == []
+    finally:
+        blocker.close()
+
+
 @pytest.mark.parametrize("announcement_failure", ["false", "exception"])
 def test_file_receive_manual_announcement_failure_releases_loan(
     manual_file_pair, monkeypatch, announcement_failure
