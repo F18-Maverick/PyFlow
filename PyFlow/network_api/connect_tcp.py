@@ -6651,6 +6651,9 @@ class TCP_Server_Base:  # TCP server class
                 command,
                 peer=_peer_from_text(client_id),  # the sender a resume is asked to continue from
             )
+        except Exception as e:
+            self._log(f"file transfer listener setup error: {e}")
+            self._log_exc()
         finally:
             self._restore_transfer_binding(loan)
             if manual:
@@ -6974,12 +6977,10 @@ class TCP_Server_Base:  # TCP server class
             if progress_fid is not None and receive_record is None:
                 server_file_socket.close()
                 return
-        except Exception as e:
+        except BaseException:
             if server_file_socket is not None:
                 server_file_socket.close()
-            self._log(f"file transfer listener setup error: {e}")
-            self._log_exc()
-            return
+            raise
         handed_off = False
         try:
             if not self._transfer_handshakes.track_socket(client_socket, server_file_socket):
