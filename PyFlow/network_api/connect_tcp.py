@@ -6681,7 +6681,11 @@ class TCP_Server_Base:  # TCP server class
         not own it. The transfer-port reply uses the actual listening port. A
         direct call with an explicit fixed nonzero port and no real loan keeps
         the existing listener fallback to port 0. Automatic mode and fixed hook
-        returns keep their direct-bind behavior.
+        returns keep their direct-bind behavior. Unexpected listener setup errors
+        close the current listener and propagate to a direct low-level caller with
+        the original exception type and errno; the built-in receive entry catches
+        them at its boundary after that cleanup. Explicit cancellation and
+        invalid-request exits still return.
 
         Args:
             server_file_address (str): Local address for the transfer listener.

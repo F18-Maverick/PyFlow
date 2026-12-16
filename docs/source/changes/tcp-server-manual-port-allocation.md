@@ -75,3 +75,7 @@ Automatic migration for a manual server now moves the main listening port to the
 ## Internal transfer cleanup frees only real loans (F4)
 
 Server public-key push, file receive, file send, resume send and forwarding relay cleanup now returns only the operation's real manual loan. If a custom `palloc()` hook returns a fixed number without inserting a loan, the built-in `pfree()` is not called, so an unrelated real loan with the same number is preserved. A paired custom `pfree()` hook still receives the original fixed number; a custom implementation that calls the base `pfree()` is responsible for not releasing an unrelated loan. Explicit caller ports remain the caller's responsibility. Real borrows, fixed-hook fallback and paired custom-pool notification behavior are otherwise unchanged.
+
+## Low-level receive setup errors propagate (F5)
+
+`file_transfer_mode_recv()` now closes its listener socket and re-raises unexpected listener setup failures instead of logging and returning `None`. A direct low-level caller receives the original exception type and `errno`; explicit cancellation and invalid-request exits still return. The built-in receive entry catches unexpected setup failures and logs them at its boundary, after cleanup, while its `finally` block still returns the operation's port ownership. Fixed-port conflict fallback, framework listener, announcement, accept and body-thread handoff cleanup remain unchanged.

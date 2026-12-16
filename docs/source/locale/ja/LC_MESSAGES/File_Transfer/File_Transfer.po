@@ -1696,19 +1696,26 @@ msgstr ""
 "に記載されたプロトコル手順を実行します。受信したファイルは ``received_files/`` "
 "の下（フォルダー転送が要求された場合はそのサブディレクトリ）に保存されます。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:287
-#: 53b5250d49a4436d825ab8c7a36ba77e
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
 msgid ""
 "When listening ends, the listener socket closes and returns the current "
 "loan; the accepted data socket and its body thread do not own that loan. "
-"Listener setup, request validation, port announcement, accept and "
-"body-thread handoff failures close the listener and return the loan, and a "
-"failed body-thread handoff also releases the receive record. Automatic mode "
-"and fixed numbers keep the previous listener fallback, including binding "
-"port ``0`` and advertising the port from ``getsockname()``."
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
 msgstr ""
-"待受が終了すると、リスナーソケットが閉じて現在の借用を返却します。受け入れたデータソケットとその本文スレッドはその借用を所有しません。リスナーの起動、要求検証、ポート告知、接続受け入れ、本文スレッドの引き継ぎに失敗すると、リスナーを閉じて借用を返却し、本文スレッドの引き継ぎ失敗では受信レコードも解放します。自動モードと固定番号は、ポート "
-"``0`` へのバインドと ``getsockname()`` からのポート告知を含む従来のリスナーフォールバックを維持します。"
+"待受が終了すると、リスナーソケットが閉じて現在の借用を返却します。受け入れたデータソケットとその本文スレッドはその借用を所有しません。要求検証、ポート告知、接続受け入れ、本文スレッドの引き継ぎに失敗すると、リスナーを閉じて借用を返却し、本文スレッドの引き継ぎ失敗では受信レコードも解放します。自動モードと固定番号は、ポート "
+"``0`` へのバインドと ``getsockname()`` からのポート告知を含む従来のリスナーフォールバックを維持します。 "
+"低レベルでの予期しないリスナー起動エラーでは、``file_transfer_mode_recv`` "
+"はソケットを閉じ、直接の呼び出し元に元の例外を伝播します。組み込みの受信入口はそのクリーンアップ後に境界で例外を捕捉し、借用を返却します。明示的なキャンセルと不正な要求の終了は従来どおり "
+"return します。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
 #: 1abbb80bccb348ea978a2167782ae3d5

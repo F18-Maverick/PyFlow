@@ -1579,20 +1579,26 @@ msgstr ""
 "<stamp>``），接受客户端连接，并执行 :ref:`file-transfer-protocol` 描述的协议步骤。接收的文件保存在 "
 "``received_files/`` 下（若请求了目录传输，则保存在其子目录）。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:287
-#: 53b5250d49a4436d825ab8c7a36ba77e
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
 msgid ""
 "When listening ends, the listener socket closes and returns the current "
 "loan; the accepted data socket and its body thread do not own that loan. "
-"Listener setup, request validation, port announcement, accept and "
-"body-thread handoff failures close the listener and return the loan, and a "
-"failed body-thread handoff also releases the receive record. Automatic mode "
-"and fixed numbers keep the previous listener fallback, including binding "
-"port ``0`` and advertising the port from ``getsockname()``."
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
 msgstr ""
 "监听结束时，监听器 socket 关闭并归还当前借用；已接受的数据 socket "
-"及其正文线程不拥有该借用。监听器启动、请求校验、端口公告、接入和正文线程交接失败时，监听器关闭并归还借用；正文线程交接失败还会释放接收记录。自动模式和固定号码保持原有的监听回退，包括绑定端口 "
-"``0`` 并公告 ``getsockname()`` 返回的端口。"
+"及其正文线程不拥有该借用。请求校验、端口公告、接入和正文线程交接失败时，监听器关闭并归还借用；正文线程交接失败还会释放接收记录。自动模式和固定号码保持原有的监听回退，包括绑定端口 "
+"``0`` 并公告 ``getsockname()`` 返回的端口。 "
+"低层监听器建立出现意外错误时，``file_transfer_mode_recv`` 会关闭其 "
+"socket，并将原异常传播给直接调用者；内置接收入口在该清理之后于边界捕获异常，仍会归还借用。显式取消和无效请求退出仍会返回。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
 #: 1abbb80bccb348ea978a2167782ae3d5

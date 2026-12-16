@@ -1577,20 +1577,25 @@ msgstr ""
 "<stamp>``），接受用戶端連線，並執行 :ref:`file-transfer-protocol` 描述的協定步驟。接收的檔案儲存在 "
 "``received_files/`` 下（若要求了目錄傳送，則儲存在其子目錄）。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:287
-#: 53b5250d49a4436d825ab8c7a36ba77e
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
 msgid ""
 "When listening ends, the listener socket closes and returns the current "
 "loan; the accepted data socket and its body thread do not own that loan. "
-"Listener setup, request validation, port announcement, accept and "
-"body-thread handoff failures close the listener and return the loan, and a "
-"failed body-thread handoff also releases the receive record. Automatic mode "
-"and fixed numbers keep the previous listener fallback, including binding "
-"port ``0`` and advertising the port from ``getsockname()``."
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
 msgstr ""
 "監聽結束時，監聽器 socket 關閉並歸還目前借用；已接受的資料 socket "
-"及其正文執行緒不擁有該借用。監聽器啟動、請求驗證、埠公告、接入與正文執行緒交接失敗時，監聽器關閉並歸還借用；正文執行緒交接失敗還會釋放接收紀錄。自動模式與固定號碼維持原有的監聽回退，包括綁定埠 "
-"``0`` 並公告 ``getsockname()`` 傳回的埠。"
+"及其正文執行緒不擁有該借用。請求驗證、埠公告、接入與正文執行緒交接失敗時，監聽器關閉並歸還借用；正文執行緒交接失敗還會釋放接收紀錄。自動模式與固定號碼維持原有的監聽回退，包括綁定埠 "
+"``0`` 並公告 ``getsockname()`` 傳回的埠。 低層監聽器建立發生意外錯誤時，``file_transfer_mode_recv`` "
+"會關閉其 socket，並將原異常傳播給直接呼叫者；內建接收入口在該清理之後於邊界擷取異常，仍會歸還借用。顯式取消與無效請求退出仍會傳回。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
 #: 1abbb80bccb348ea978a2167782ae3d5

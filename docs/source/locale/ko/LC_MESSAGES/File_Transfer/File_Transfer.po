@@ -1679,21 +1679,27 @@ msgstr ""
 ":ref:`file-transfer-protocol`에 설명된 프로토콜 단계를 수행합니다. 수신한 파일은 "
 "``received_files/`` 아래(폴더 전송이 요청된 경우 하위 디렉터리)에 저장됩니다."
 
-#: ../../source/File_Transfer/File_Transfer.rst:287
-#: 53b5250d49a4436d825ab8c7a36ba77e
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
 msgid ""
 "When listening ends, the listener socket closes and returns the current "
 "loan; the accepted data socket and its body thread do not own that loan. "
-"Listener setup, request validation, port announcement, accept and "
-"body-thread handoff failures close the listener and return the loan, and a "
-"failed body-thread handoff also releases the receive record. Automatic mode "
-"and fixed numbers keep the previous listener fallback, including binding "
-"port ``0`` and advertising the port from ``getsockname()``."
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
 msgstr ""
-"수신이 끝나면 리스너 소켓이 닫히고 현재 대출을 반환합니다. 수락된 데이터 소켓과 본문 스레드는 그 대출을 소유하지 않습니다. 리스너 "
-"시작, 요청 검증, 포트 알림, 연결 수락 및 본문 스레드 인계에 실패하면 리스너를 닫고 대출을 반환하며, 본문 스레드 인계에 실패하면 "
-"수신 레코드도 해제합니다. 자동 모드와 고정 번호는 포트 ``0`` 바인딩과 ``getsockname()``의 포트 알림을 포함한 이전 "
-"리스너 폴백을 유지합니다."
+"수신이 끝나면 리스너 소켓이 닫히고 현재 대출을 반환합니다. 수락된 데이터 소켓과 본문 스레드는 그 대출을 소유하지 않습니다. 요청 "
+"검증, 포트 알림, 연결 수락 및 본문 스레드 인계에 실패하면 리스너를 닫고 대출을 반환하며, 본문 스레드 인계에 실패하면 수신 레코드도 "
+"해제합니다. 자동 모드와 고정 번호는 포트 ``0`` 바인딩과 ``getsockname()``의 포트 알림을 포함한 이전 리스너 폴백을 "
+"유지합니다. 예기치 않은 저수준 리스너 시작 오류에서는 ``file_transfer_mode_recv``가 소켓을 닫고 원래 예외를 직접 "
+"호출자에게 전파합니다. 내장 수신 진입점은 해당 정리 후 경계에서 예외를 잡고 대출을 반환합니다. 명시적 취소와 잘못된 요청 종료는 계속 "
+"반환됩니다."
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
 #: 1abbb80bccb348ea978a2167782ae3d5

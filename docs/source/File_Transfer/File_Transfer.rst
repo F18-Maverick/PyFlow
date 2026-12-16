@@ -299,11 +299,15 @@ The server then:
    transfer was requested).
 5. When listening ends, the listener socket closes and returns the current
    loan; the accepted data socket and its body thread do not own that loan.
-   Listener setup, request validation, port announcement, accept and
-   body-thread handoff failures close the listener and return the loan, and a
-   failed body-thread handoff also releases the receive record. Automatic mode
-   and fixed numbers keep the previous listener fallback, including binding
-   port ``0`` and advertising the port from ``getsockname()``.
+   Request validation, port announcement, accept and body-thread handoff failures
+   close the listener and return the loan, and a failed body-thread handoff also
+   releases the receive record. Automatic mode and fixed numbers keep the
+   previous listener fallback, including binding port ``0`` and advertising the
+   port from ``getsockname()``. On an unexpected low-level listener setup error,
+   ``file_transfer_mode_recv`` closes its socket and propagates the original
+   exception to a direct caller; the built-in receive entry catches it at its
+   boundary after that cleanup and still returns the loan. Explicit cancellation
+   and invalid-request exits remain returns.
 
 .. _server-initiated-flow:
 
