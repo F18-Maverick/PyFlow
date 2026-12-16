@@ -4,6 +4,7 @@ import ast
 import errno
 import socket
 import struct
+import sys
 import threading
 import time
 from pathlib import Path
@@ -313,6 +314,34 @@ def _record_accepted_peers(monkeypatch):
     return records
 
 
+def _record_server_accepts(monkeypatch, server):
+    records = []
+    real_accept = socket.socket.accept
+
+    def accept(sock, *args, **kwargs):
+        conn, addr = real_accept(sock, *args, **kwargs)
+        try:
+            local = sock.getsockname()[1]
+        except OSError:
+            local = None
+        peer = addr[1] if isinstance(addr, tuple) and len(addr) > 1 else None
+        is_server = False
+        frame = sys._getframe(1)
+        while frame is not None:
+            owner = frame.f_locals.get("self")
+            if isinstance(owner, TCP_Server_Base):
+                is_server = owner is server
+                break
+            if isinstance(owner, TCP_Client_Base):
+                break
+            frame = frame.f_back
+        records.append((local, peer, is_server))
+        return conn, addr
+
+    monkeypatch.setattr(socket.socket, "accept", accept)
+    return records
+
+
 def _record_server_transfer_port_announcements(server, monkeypatch):
     announcements = []
     real_send = server.send_message
@@ -378,21 +407,16 @@ def _start_direct_receive(server, client, command):
 def _accepted_manual_listener_ports(server, accepted):
     return sorted(
         local
-        for local, _peer in accepted
-        if local is not None and server.min_port <= local <= server.max_port
+        for local, _peer, is_server in accepted
+        if is_server and local is not None and server.min_port <= local <= server.max_port
     )
 
 
-def _assert_receive_announcements(
-    server, announcements, accepted, *, allow_extra=False
-):
+def _assert_receive_announcements(server, announcements, accepted):
     announced = sorted(port for port, _fid in announcements)
     assert announced, "the receive listener was not announced"
     accepted_ports = _accepted_manual_listener_ports(server, accepted)
-    if allow_extra:
-        assert set(announced) <= set(accepted_ports)
-    else:
-        assert announced == accepted_ports
+    assert announced == accepted_ports
     assert all(server.min_port <= port <= server.max_port for port in announced)
     return announced
 
@@ -3200,7 +3224,7 @@ def test_file_receive_manual_single_file_uses_and_releases_listener_loan(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     unrelated = server.palloc()
     src = tmp_path / "upload.bin"
     payload = b"manual receive payload\n" * 256
@@ -3242,7 +3266,7 @@ def test_file_receive_manual_bind_race_reborrows_and_announces_actual(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     unrelated = server.palloc()
     thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     original_alloc = server.palloc
@@ -3299,7 +3323,7 @@ def test_file_receive_manual_folder_uses_listener_loans(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     folder = tmp_path / "data"
     (folder / "sub").mkdir(parents=True)
     (folder / "a.txt").write_text("hello")
@@ -3337,7 +3361,7 @@ def test_file_receive_manual_multiple_files_use_listener_loans(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     first = tmp_path / "first.bin"
     second = tmp_path / "second.bin"
     first.write_bytes(b"first upload")
@@ -3375,7 +3399,7 @@ def test_file_receive_manual_resume_uses_listener_loan(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     unrelated = server.palloc()
     src = tmp_path / "resume_upload.bin"
     payload = b"manual receive resume payload\n" * 256
@@ -3447,7 +3471,7 @@ def test_file_receive_manual_public_key_push_uses_listener_loan(
     released.clear()
     initial_pushes = len(push_results)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     client_c = None
     try:
         client_c, _recv_c = _make_file_client(
@@ -3478,7 +3502,7 @@ def test_file_receive_manual_listener_loan_released_before_body_finishes(
     borrowed = _observe_transfer_borrows(server, monkeypatch)
     released = _observe_pfree(server, monkeypatch)
     announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-    accepted = _record_accepted_peers(monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
     body_waiting = threading.Event()
     release_body = threading.Event()
     real_notify = server._notify_file_received
@@ -3800,7 +3824,7 @@ def test_forward_relay_manual_first_uses_and_releases_upstream_listener_loan(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         src = tmp_path / "forward_payload.bin"
         payload = b"manual forward payload\n" * 256
         src.write_bytes(payload)
@@ -3827,7 +3851,7 @@ def test_forward_relay_manual_first_uses_and_releases_upstream_listener_loan(
         assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
+            server, announcements, accepted
         ) == [listener_port]
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
@@ -3835,6 +3859,29 @@ def test_forward_relay_manual_first_uses_and_releases_upstream_listener_loan(
             forwarder.close()
         if target is not None:
             target.close()
+
+
+def test_receive_announcement_assertion_matches_exact_server_accepts():
+    class _Range:
+        min_port = 35506
+        max_port = 35513
+
+    server = _Range()
+    announcements = [(35511, 7)]
+    assert _assert_receive_announcements(
+        server,
+        announcements,
+        [(35511, 1, True), (35511, 2, False), (35512, 3, False)],
+    ) == [35511]
+    for accepted in (
+        [(35511, 1, True), (35511, 2, True)],
+        [(35511, 1, True), (35512, 2, True)],
+        [(35511, 1, False), (35512, 2, True)],
+        [(35511, 1, False)],
+        [],
+    ):
+        with pytest.raises(AssertionError):
+            _assert_receive_announcements(server, announcements, accepted)
 
 
 def test_forward_relay_manual_upload_not_connected_releases_listener(
@@ -3928,7 +3975,7 @@ def test_forward_relay_manual_one_to_many_skips_departed_target(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         src = tmp_path / "forward_many.bin"
         payload = b"manual forward fanout\n" * 512
         src.write_bytes(payload)
@@ -3963,7 +4010,7 @@ def test_forward_relay_manual_one_to_many_skips_departed_target(
         assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
+            server, announcements, accepted
         ) == [listener_port]
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
@@ -3997,7 +4044,7 @@ def test_forward_relay_manual_concurrent_relays_hold_distinct_listeners(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         src_a = tmp_path / "concurrent_a.bin"
         src_b = tmp_path / "concurrent_b.bin"
         payload_a = b"concurrent forward a\n" * 512
@@ -4035,7 +4082,7 @@ def test_forward_relay_manual_concurrent_relays_hold_distinct_listeners(
             timeout=15,
         )
         announced = _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
+            server, announcements, accepted
         )
         assert len(announced) == 2
         assert len(set(announced)) == 2
@@ -4063,7 +4110,7 @@ def test_forward_relay_manual_replay_uses_and_releases_listener_loan(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         src = tmp_path / "forward_resume.bin"
         payload = b"manual forward resume\n" * 2048
         src.write_bytes(payload)
@@ -4113,7 +4160,7 @@ def test_forward_relay_manual_replay_uses_and_releases_listener_loan(
         assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
+            server, announcements, accepted
         ) == [listener_port]
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
@@ -4138,7 +4185,7 @@ def test_forward_relay_manual_fixed_allocator_falls_back_and_returns_original(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         blocker.bind((server.host, 0))
         blocker.listen(1)
@@ -4168,7 +4215,9 @@ def test_forward_relay_manual_fixed_allocator_falls_back_and_returns_original(
         actual_port, _fid = announcements[0]
         assert actual_port != fixed_port
         assert actual_port in {
-            local for local, _peer in accepted if local is not None
+            local
+            for local, _peer, is_server in accepted
+            if is_server and local is not None
         }
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
@@ -4195,7 +4244,7 @@ def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
         borrowed = _observe_transfer_borrows(server, monkeypatch)
         released = _observe_pfree(server, monkeypatch)
         announcements = _record_server_transfer_port_announcements(server, monkeypatch)
-        accepted = _record_accepted_peers(monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
         unrelated = server.palloc()
         thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         original_alloc = server.palloc
@@ -4238,11 +4287,13 @@ def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
         assert wait_until(lambda: set(loans) <= set(released), timeout=5)
         assert set(loans) <= set(released)
         assert _assert_receive_announcements(
-            server, announcements, accepted, allow_extra=True
+            server, announcements, accepted
         ) == [loans[-1]]
         assert loans[0] not in [port for port, _fid in announcements]
         assert loans[-1] in {
-            local for local, _peer in accepted if local is not None
+            local
+            for local, _peer, is_server in accepted
+            if is_server and local is not None
         }
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
