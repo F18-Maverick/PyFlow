@@ -334,6 +334,25 @@ def _connected_file_client(server, tmp_path, name):
     return client, recv_dir
 
 
+def _connect_control_outside_manual_range(server):
+    """Connect a raw control socket without consuming a manual-range port."""
+    for _ in range(128):
+        candidate = free_port()
+        if server.min_port <= candidate <= server.max_port:
+            continue
+        control = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            control.bind((server.host, candidate))
+            control.settimeout(2.0)
+            control.connect((server.host, server.port))
+            return control
+        except OSError:
+            control.close()
+    raise AssertionError(
+        "could not connect with a control port outside the manual range"
+    )
+
+
 def _server_receive_control(server, client):
     client_addr = client.client_socket.getsockname()
     assert wait_until(lambda: client_addr in server.clients, timeout=5)
@@ -540,9 +559,20 @@ def test_registration_keeps_valid_rows_and_ignores_stale_overlap(make_server):
 
 def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
     """A full range wakes at most one borrower for each returned port."""
-    server = make_server(35509)
+    # All candidates must be bindable for the exact order below; a fixed base
+    # can inherit an occupied port from an earlier test's connection.
+    base = _free_manual_range_base()
+    server = make_server(base)
     held = [server.palloc() for _ in range(7)]
-    assert held == [35511, 35512, 35513, 35510, 35508, 35507, 35506]
+    assert held == [
+        base + 2,
+        base + 3,
+        base + 4,
+        base + 1,
+        base - 1,
+        base - 2,
+        base - 3,
+    ]
 
     results = []
     results_lock = threading.Lock()
@@ -578,7 +608,7 @@ def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
         for thread in threads:
             thread.start()
         assert all_waiting.wait(2.0)
-        for released in (35512, 35507, 35510):
+        for released in (base + 3, base - 2, base + 1):
             assert released in held
             held.remove(released)
             with results_changed:
@@ -590,7 +620,7 @@ def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
         for thread in threads:
             thread.join(2.0)
             assert not thread.is_alive()
-        assert results == [35512, 35507, 35510]
+        assert results == [base + 3, base - 2, base + 1]
     finally:
         server._port_loan_condition.wait = real_wait
         for thread in threads:
@@ -2599,8 +2629,10 @@ def test_temporary_extensions_survive_control_disconnect_and_stop(make_server):
         assert server_ready(server)
         # A raw accepted socket exercises the Server control-connection
         # lifecycle without coupling this test to Client-side allocation.
-        control = socket.create_connection((server.host, server.port), timeout=2.0)
-        control.settimeout(2.0)
+        # Keep its local port outside the manual range so it cannot occupy a
+        # candidate that a temporary-extension palloc later lends.
+        control = _connect_control_outside_manual_range(server)
+        assert not (server.min_port <= control.getsockname()[1] <= server.max_port)
         control_addr = control.getsockname()
         assert wait_until(lambda: control_addr in server.clients, timeout=2.0)
         accepted = []
