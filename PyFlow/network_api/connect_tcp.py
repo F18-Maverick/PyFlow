@@ -4824,10 +4824,17 @@ class TCP_Server_Base:  # TCP server class
                 raise RuntimeError("No available port for temporary server")
         server_socket = None
         stop_event = threading.Event()
+        cleanup_done = threading.Event()
+        published = False
 
         def server_loop():
             """Handle the operation."""
             try:
+                with self._port_loan_condition:
+                    while not published and not self._stopped:
+                        self._port_loan_condition.wait()
+                    if not published:
+                        return
                 while not stop_event.is_set():
                     try:
                         server_socket.settimeout(1.0)
@@ -4840,8 +4847,11 @@ class TCP_Server_Base:  # TCP server class
                             self._log(f"Temporary server error: {e}")
                         break
             finally:
-                server_socket.close()
-                loan.release()
+                try:
+                    server_socket.close()
+                    loan.release()
+                finally:
+                    cleanup_done.set()
 
         try:
             server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -4860,6 +4870,17 @@ class TCP_Server_Base:  # TCP server class
                 server_socket.close()
             loan.release()
             raise
+        with self._port_loan_condition:
+            if not self._stopped:
+                published = True
+                self._port_loan_condition.notify_all()
+                delivered = True
+            else:
+                delivered = False
+        if not delivered:
+            cleanup_done.wait()
+            server_thread.join()
+            raise RuntimeError("Server has stopped")
         return bound_port, server_thread, stop_event
 
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None):
