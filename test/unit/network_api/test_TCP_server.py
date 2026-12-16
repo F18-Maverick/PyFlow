@@ -65,6 +65,58 @@ def wait_until(predicate, timeout=5.0, interval=0.05):
         time.sleep(interval)
     return False
 
+
+def _free_port_block(count):
+    for _ in range(128):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            low = probe.getsockname()[1]
+        if low < 1024 or low + count - 1 > 65535:
+            continue
+        sockets = []
+        try:
+            for port in range(low, low + count):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sockets.append(sock)
+                sock.bind(("127.0.0.1", port))
+        except OSError:
+            for sock in sockets:
+                sock.close()
+            continue
+        for sock in sockets:
+            sock.close()
+        return low
+    raise RuntimeError(f"could not find {count} consecutive free loopback ports")
+
+
+def _free_manual_range(step, count):
+    radius = step * count
+    return _free_port_block(2 * radius + 2) + radius
+
+
+def _run_manual_task_with_deadline(server, operation, timeout=10.0):
+    outcome = {}
+
+    def run():
+        try:
+            outcome["result"] = operation()
+        except BaseException as exc:
+            outcome["exception"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        server.stop()
+        thread.join(5.0)
+        if thread.is_alive():
+            raise AssertionError("manual-port worker did not stop after server.stop()")
+        raise AssertionError("manual-port operation exceeded its deadline")
+    if "exception" in outcome:
+        raise outcome["exception"]
+    return outcome.get("result")
+
+
 MANUAL_PORT = 64111
 
 
@@ -327,52 +379,64 @@ def manual_port_server(manual_registry):
 
 
 @pytest.mark.parametrize(
-    ("step", "count", "expected"),
+    ("step", "count", "offsets"),
     [
         pytest.param(
             1,
             3,
-            [35511, 35512, 35513, 35510, 35508, 35507, 35506],
+            (2, 3, 4, 1, -1, -2, -3),
             id="step-1",
         ),
-        pytest.param(2, 2, [35512, 35514, 35510, 35507, 35505], id="step-2"),
+        pytest.param(2, 2, (3, 5, 1, -2, -4), id="step-2"),
     ],
 )
 def test_manual_port_allocations_cover_every_candidate_once(
-    manual_port_server, step, count, expected
+    manual_port_server, step, count, offsets
 ):
     """Exhaust both directions and compare each loan with an independent set."""
-    server = manual_port_server(35509, port_add_step=step, port_range_num=count)
-    held = {server.port}
-    for port in expected:
-        borrowed = server.palloc()
-        assert borrowed == port
-        assert borrowed not in held
-        held.add(borrowed)
-        assert len(server.all_allocated_ports_list) == len(held)
-        assert set(server.all_allocated_ports_list) == held
+    base = _free_manual_range(step, count)
+    server = manual_port_server(base, port_add_step=step, port_range_num=count)
+    assert server.port == base
+    expected = [base + offset for offset in offsets]
+
+    def borrow_every_candidate():
+        held = {server.port}
+        for port in expected:
+            borrowed = server.palloc()
+            assert borrowed == port
+            assert borrowed not in held
+            held.add(borrowed)
+            assert len(server.all_allocated_ports_list) == len(held)
+            assert set(server.all_allocated_ports_list) == held
+
+    _run_manual_task_with_deadline(server, borrow_every_candidate)
     for port in reversed(expected):
         server.pfree(port)
     assert server.all_allocated_ports_list == [server.port]
 
 
 @pytest.mark.parametrize(
-    "returned",
+    "offset",
     [
-        pytest.param(35511, id="first"),
-        pytest.param(35512, id="upward-middle"),
-        pytest.param(35513, id="upper-boundary"),
-        pytest.param(35510, id="upward-rescan"),
-        pytest.param(35507, id="downward-middle"),
-        pytest.param(35506, id="lower-boundary"),
+        pytest.param(2, id="first"),
+        pytest.param(3, id="upward-middle"),
+        pytest.param(4, id="upper-boundary"),
+        pytest.param(1, id="upward-rescan"),
+        pytest.param(-2, id="downward-middle"),
+        pytest.param(-3, id="lower-boundary"),
     ],
 )
 def test_manual_port_returned_candidate_can_be_borrowed_again(
-    manual_port_server, returned
+    manual_port_server, offset
 ):
     """Each returned kind of candidate is obtainable again without duplication."""
-    server = manual_port_server(35509)
-    held = [server.palloc() for _ in range(7)]
+    base = _free_manual_range(1, 3)
+    server = manual_port_server(base)
+    assert server.port == base
+    held = _run_manual_task_with_deadline(
+        server, lambda: [server.palloc() for _ in range(7)]
+    )
+    returned = base + offset
     assert returned in held
     server.pfree(returned)
     assert returned not in server.all_allocated_ports_list

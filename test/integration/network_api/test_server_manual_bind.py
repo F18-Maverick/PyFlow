@@ -94,6 +94,29 @@ def _free_manual_range_base():
     return _free_port_block(8) + 3
 
 
+def _run_manual_task_with_deadline(server, operation, timeout=10.0):
+    outcome = {}
+
+    def run():
+        try:
+            outcome["result"] = operation()
+        except BaseException as exc:
+            outcome["exception"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        server.stop()
+        thread.join(5.0)
+        if thread.is_alive():
+            raise AssertionError("manual-port worker did not stop after server.stop()")
+        raise AssertionError("manual-port operation exceeded its deadline")
+    if "exception" in outcome:
+        raise outcome["exception"]
+    return outcome.get("result")
+
+
 def _loopback_listener():
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -593,7 +616,9 @@ def test_manual_port_waiters_get_one_new_holder_per_return(make_server):
     # can inherit an occupied port from an earlier test's connection.
     base = _free_manual_range_base()
     server = make_server(base)
-    held = [server.palloc() for _ in range(7)]
+    held = _run_manual_task_with_deadline(
+        server, lambda: [server.palloc() for _ in range(7)]
+    )
     assert held == [
         base + 2,
         base + 3,
@@ -978,8 +1003,10 @@ def test_stop_retains_range_until_last_loan_return(make_server):
 
 
 def test_stop_wakes_port_waiters(make_server, monkeypatch):
-    server = make_server(35509)
-    loans = [server.palloc() for _ in range(7)]
+    server = make_server(_free_manual_range_base())
+    loans = _run_manual_task_with_deadline(
+        server, lambda: [server.palloc() for _ in range(7)]
+    )
     waiting = threading.Event()
     real_wait = server._port_loan_condition.wait
 
