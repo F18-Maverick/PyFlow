@@ -1983,8 +1983,8 @@ msgstr ""
 "не нужно беспокоиться о режиме выделения портов, поскольку детектор "
 "режима выделения уже реализован в этом методе."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
-#: d80195a247c449cf8d6e8389bebdff40
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1317
+#: 25a34e177a5e487e916baec02322a222
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1994,7 +1994,9 @@ msgid ""
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
 "the old number would release the new loan. After `stop()` a valid return "
 "still releases an outstanding loan, and the last valid return releases the "
-"retained range registration."
+"retained range registration. If removing that registration fails, the return "
+"remains effective and the error propagates; a later `stop()` retries the "
+"removal without another `pfree`."
 msgstr ""
 "Метод `pfree` позволяет освободить порт. Как и в методе `palloc`, при его "
 "использовании не нужно заботиться о режиме выделения портов. В ручном режиме "
@@ -2004,7 +2006,10 @@ msgstr ""
 "Возвращайте каждый конкретный заём один раз; после повторной выдачи номера "
 "второй ``pfree`` со старым номером освободит новый заём. После `stop()` "
 "действительный возврат всё ещё освобождает незавершённый заём, а последний "
-"действительный возврат освобождает сохранённую регистрацию диапазона."
+"действительный возврат освобождает сохранённую регистрацию диапазона. Если "
+"удаление этой регистрации завершается сбоем, возврат остаётся "
+"действительным, а ошибка передаётся; последующий `stop()` повторяет удаление "
+"без ещё одного `pfree`."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2375,8 +2380,8 @@ msgstr ""
 "старые вспомогательные методы ``alloc_port``/``free_port`` или "
 "``hand_alloc_port``/``hand_free_port``."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
-#: 941f480e37f540b9b283f1ceffcd861d
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:238
+#: 11e428c02b9546ada141251cbb26987a
 msgid ""
 "`stop()` is terminal for the server instance. It disables listener delivery, "
 "shuts down and closes accepted control sockets and the listening socket, "
@@ -2387,7 +2392,12 @@ msgid ""
 "receives ``None`` and cancels instead of binding port ``0``. The manually "
 "allocated range is released at stop only when no manual loans remain; "
 "otherwise the last valid `pfree` releases it. The instance cannot restart, "
-"and a single control-connection disconnect is not a stop."
+"and a single control-connection disconnect is not a stop. If removing the "
+"retained registration fails, `stop()` reports the cleanup failure and leaves "
+"the original row retryable; a later `stop()` retries without another "
+"`pfree`, and a successful retry does not re-raise the stale error. The last "
+"valid `pfree` itself still takes effect before the cleanup error propagates. "
+"No background retry loop is started."
 msgstr ""
 "`stop()` переводит экземпляр сервера в конечное состояние. Он отключает "
 "доставку слушателям, закрывает принятые управляющие сокеты и сокет "
@@ -2400,7 +2410,12 @@ msgstr ""
 "освобождается при остановке только в том случае, если не осталось ручных "
 "займов; иначе его освобождает последний действительный `pfree`. Экземпляр "
 "нельзя перезапустить, и отключение одного управляющего соединения не "
-"является остановкой."
+"является остановкой. Если удаление сохранённой регистрации завершается "
+"сбоем, `stop()` сообщает об ошибке очистки и оставляет исходную строку "
+"доступной для повтора; последующий `stop()` повторяет попытку без ещё одного "
+"`pfree`, а успешный повтор не выбрасывает устаревшую ошибку. Последний "
+"действительный `pfree` сам по себе остаётся в силе до передачи ошибки "
+"очистки. Фоновый цикл повторов не запускается."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
 #: 9d3fa906d1824963859acfbc5df222c2

@@ -828,18 +828,27 @@ msgstr ""
 "중인 포트가 없을 때만** 해당 행이 즉시 제거됩니다. 그 후 두 번째 클라이언트가 ID를 재사용하면 첫 번째 클라이언트에 대한 지연된 "
 "``close()``는 두 번째 클라이언트의 행을 그대로 둡니다. 남은 항목이 없으면 로그 파일이 삭제됩니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:381
-#: 1d08f6084f064fa38dbccecc5a083b9f
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
 msgid ""
 "After the server stops, waiting and later ``palloc()`` calls return ``None`` "
 "in both automatic and manual mode, and a stopped instance cannot restart. "
 "Outstanding manual loans can still be returned with ``pfree(port)``; the "
-"last valid return removes the retained range registration. A single "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
 "control-connection disconnect is not a stop."
 msgstr ""
 "서버가 중지되면 대기 중이거나 이후의 ``palloc()`` 호출은 자동 및 수동 모드 모두에서 ``None``을 반환하며, 중지된 "
-"인스턴스는 재시작할 수 없습니다. 미반환 수동 대출은 ``pfree(port)``로 계속 반환할 수 있으며, 마지막 유효 반환이 유지된 "
-"범위 등록을 제거합니다. 제어 연결 하나가 끊어지는 것은 중지가 아닙니다."
+"인스턴스는 재시작할 수 없습니다. 미반환 수동 대출은 ``pfree(port)``로 계속 반환할 수 있으며, 마지막 유효 반환은 유지된 "
+"범위 등록 제거를 시도합니다. 제거가 I/O 오류로 실패해도 반환 자체는 유효하며, 오류는 호출자에게 전파되고 원래 행은 남습니다. "
+"나중에 ``stop()``을 호출하면 다른 ``pfree`` 없이 제거를 재시도합니다. ``stop()`` 등록 해제가 실패해도 오류를 "
+"전파하고 행을 재시도 가능한 상태로 남깁니다. 재시도가 성공해도 오래된 오류는 다시 발생하지 않습니다. 제거는 계속 원래 레코드 ID로 "
+"일치시키며 백그라운드 재시도 루프는 시작하지 않습니다. 제어 연결 하나가 끊어지는 것은 중지가 아닙니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:106
 #: 86446f24345546d38e09ca68e4eea7ca

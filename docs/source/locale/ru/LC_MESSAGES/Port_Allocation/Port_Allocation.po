@@ -939,20 +939,33 @@ msgstr ""
 "строку второго клиента нетронутой. Когда записей не осталось, файл журнала "
 "удаляется."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:381
-#: 1d08f6084f064fa38dbccecc5a083b9f
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
 msgid ""
 "After the server stops, waiting and later ``palloc()`` calls return ``None`` "
 "in both automatic and manual mode, and a stopped instance cannot restart. "
 "Outstanding manual loans can still be returned with ``pfree(port)``; the "
-"last valid return removes the retained range registration. A single "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
 "control-connection disconnect is not a stop."
 msgstr ""
 "После остановки сервера ожидающие и последующие вызовы ``palloc()`` "
 "возвращают ``None`` в обоих режимах — автоматическом и ручном, — а "
 "остановленный экземпляр нельзя перезапустить. Незавершённые ручные займы всё "
 "ещё можно вернуть через ``pfree(port)``; последний действительный возврат "
-"удаляет сохранённую регистрацию диапазона. Отключение одного управляющего "
+"пытается удалить сохранённую регистрацию диапазона. Если удаление "
+"завершается ошибкой ввода-вывода, сам возврат всё равно остаётся "
+"действительным, ошибка передаётся вызывающему, а исходная строка "
+"сохраняется. Последующий вызов ``stop()`` повторяет удаление без ещё одного "
+"``pfree``. Сбой снятия регистрации в ``stop()`` также передаёт ошибку и "
+"оставляет строку доступной для повтора; успешный повтор не выбрасывает "
+"устаревшую ошибку. Удаление по-прежнему сверяется по исходной идентичности "
+"записи, фоновый цикл повторов не запускается. Отключение одного управляющего "
 "соединения не является остановкой."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:106

@@ -1683,8 +1683,8 @@ msgid ""
 "persistent log (no-ops in automatic mode)."
 msgstr "`palloc` 方法允许您获取端口。使用此函数时，您无需担心端口分配模式，因为此方法中已经实现了分配模式检测器。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
-#: d80195a247c449cf8d6e8389bebdff40
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1317
+#: 25a34e177a5e487e916baec02322a222
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1694,11 +1694,14 @@ msgid ""
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
 "the old number would release the new loan. After `stop()` a valid return "
 "still releases an outstanding loan, and the last valid return releases the "
-"retained range registration."
+"retained range registration. If removing that registration fails, the return "
+"remains effective and the error propagates; a later `stop()` retries the "
+"removal without another `pfree`."
 msgstr ""
 "`pfree` 方法用于释放端口。与 `palloc` "
 "方法一样，使用时无需关心端口分配模式。手动模式下，有效归还删除一笔借用，并只调整该方向的游标。归还主端口、``0``、范围外的号码、未借出的号码或已经归还的号码都会被忽略。为每笔实际借用归还一次；号码再次借出后，用旧号码再次调用 "
-"``pfree`` 会释放新的借用。`stop()` 之后，有效归还仍会释放未归还的借用，最后一次有效归还会释放保留的范围登记。"
+"``pfree`` 会释放新的借用。`stop()` 之后，有效归还仍会释放未归还的借用，最后一次有效归还会释放保留的范围登记。 "
+"如果删除该登记失败，归还仍然有效，错误会传播；之后调用 `stop()` 会在不需要再次 `pfree` 的情况下重试删除。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2045,8 +2048,8 @@ msgstr ""
 "后仍保持登记，直到最后一笔借用归还（自动模式下为空操作）。不要调用旧的 ``alloc_port``/``free_port`` 或 "
 "``hand_alloc_port``/``hand_free_port`` 辅助方法。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
-#: 941f480e37f540b9b283f1ceffcd861d
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:238
+#: 11e428c02b9546ada141251cbb26987a
 msgid ""
 "`stop()` is terminal for the server instance. It disables listener delivery, "
 "shuts down and closes accepted control sockets and the listening socket, "
@@ -2057,13 +2060,20 @@ msgid ""
 "receives ``None`` and cancels instead of binding port ``0``. The manually "
 "allocated range is released at stop only when no manual loans remain; "
 "otherwise the last valid `pfree` releases it. The instance cannot restart, "
-"and a single control-connection disconnect is not a stop."
+"and a single control-connection disconnect is not a stop. If removing the "
+"retained registration fails, `stop()` reports the cleanup failure and leaves "
+"the original row retryable; a later `stop()` retries without another "
+"`pfree`, and a successful retry does not re-raise the stale error. The last "
+"valid `pfree` itself still takes effect before the cleanup error propagates. "
+"No background retry loop is started."
 msgstr ""
 "`stop()` 对服务器实例是终态的。它会禁用监听交付，关闭已接受的控制套接字和监听套接字，唤醒 asyncio "
 "接受循环（如使用），唤醒等待端口的调用者，使 `palloc()` 在两种分配模式下都返回 "
 "``None``，回收会话拥有的传输资源，并持久化被中断的传输进度。等待本地端口的文件、公钥和转发工作会收到 ``None`` 并取消，而不是绑定端口 "
 "``0``。只有在没有手动借用残留时，停止才会释放手动分配的范围；否则由最后一次有效的 `pfree` "
-"释放。该实例不能重启，单条控制连接断开不等于停止。"
+"释放。该实例不能重启，单条控制连接断开不等于停止。 如果删除保留的登记失败，`stop()` 会报告清理失败，并使原行保持可重试；之后调用 "
+"`stop()` 会在不需要再次 `pfree` 的情况下重试，重试成功不会重新抛出过期错误。最后一次有效 `pfree` "
+"本身仍会在清理错误传播前生效。不会启动后台重试循环。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
 #: 9d3fa906d1824963859acfbc5df222c2

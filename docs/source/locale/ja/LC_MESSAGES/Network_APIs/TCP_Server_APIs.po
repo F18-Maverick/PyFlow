@@ -1807,8 +1807,8 @@ msgstr ""
 "`palloc` "
 "メソッドを使用すると、ポートを取得できます。この機能を使用する場合、このメソッドには割り当てモード検出機能がすでに実装されているため、ポートの割り当てモードを気にする必要はありません。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
-#: d80195a247c449cf8d6e8389bebdff40
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1317
+#: 25a34e177a5e487e916baec02322a222
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1818,13 +1818,16 @@ msgid ""
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
 "the old number would release the new loan. After `stop()` a valid return "
 "still releases an outstanding loan, and the last valid return releases the "
-"retained range registration."
+"retained range registration. If removing that registration fails, the return "
+"remains effective and the error propagates; a later `stop()` retries the "
+"removal without another `pfree`."
 msgstr ""
 "`pfree` メソッドはポートを解放します。`palloc` "
 "メソッドと同様、このメソッドの使用時にポート割り当てモードを気にする必要はありません。手動モードでは、有効な返却が 1 "
 "件の貸出を削除し、その方向のカーソルだけを調整します。メインポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みの番号を返却しても無視されます。実際の貸出ごとに "
 "1 回返却してください。番号が再び貸し出された後に古い番号で ``pfree`` を呼ぶと、新しい貸出を解放してしまいます。`stop()` "
-"後も有効な返却は未返却の貸出を解放し、最後の有効な返却が保持された範囲登録を解放します。"
+"後も有効な返却は未返却の貸出を解放し、最後の有効な返却が保持された範囲登録を解放します。 "
+"その登録の削除に失敗しても返却は有効なままで、エラーが伝播します。後から `stop()` を呼ぶと、別の `pfree` なしで削除を再試行します。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2179,8 +2182,8 @@ msgstr ""
 "後も登録が残ります（自動モードでは何もしません）。古い ``alloc_port``/``free_port`` や "
 "``hand_alloc_port``/``hand_free_port`` ヘルパーを呼び出さないでください。"
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
-#: 941f480e37f540b9b283f1ceffcd861d
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:238
+#: 11e428c02b9546ada141251cbb26987a
 msgid ""
 "`stop()` is terminal for the server instance. It disables listener delivery, "
 "shuts down and closes accepted control sockets and the listening socket, "
@@ -2191,7 +2194,12 @@ msgid ""
 "receives ``None`` and cancels instead of binding port ``0``. The manually "
 "allocated range is released at stop only when no manual loans remain; "
 "otherwise the last valid `pfree` releases it. The instance cannot restart, "
-"and a single control-connection disconnect is not a stop."
+"and a single control-connection disconnect is not a stop. If removing the "
+"retained registration fails, `stop()` reports the cleanup failure and leaves "
+"the original row retryable; a later `stop()` retries without another "
+"`pfree`, and a successful retry does not re-raise the stale error. The last "
+"valid `pfree` itself still takes effect before the cleanup error propagates. "
+"No background retry loop is started."
 msgstr ""
 "`stop()` "
 "はサーバーインスタンスを終了状態にします。リスナー配信を無効にし、受け付けた制御ソケットと待受ソケットをシャットダウンして閉じ、asyncio の "
@@ -2199,7 +2207,10 @@ msgstr ""
 "を返すようにし、セッションが所有する転送リソースを退避させ、中断された転送進捗を永続化します。ローカルポートを待つファイル、公開鍵、リレーの処理は "
 "``None`` を受け取り、ポート ``0`` "
 "をバインドせずにキャンセルされます。手動で割り当てた範囲は、手動貸出が残っていない場合にのみ停止時に解放されます。それ以外の場合、最後の有効な "
-"`pfree` が解放します。インスタンスは再起動できず、制御接続が 1 本切断されても停止ではありません。"
+"`pfree` が解放します。インスタンスは再起動できず、制御接続が 1 本切断されても停止ではありません。 "
+"保持された登録の削除に失敗した場合、`stop()` はクリーンアップ失敗を報告し、元の行を再試行可能なまま残します。後から `stop()` "
+"を呼ぶと別の `pfree` なしで再試行し、再試行が成功しても古いエラーは再送出されません。最後の有効な `pfree` "
+"自体はクリーンアップエラーの伝播前に有効になります。バックグラウンドの再試行ループは開始しません。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
 #: 9d3fa906d1824963859acfbc5df222c2

@@ -828,18 +828,28 @@ msgstr ""
 "つ目のクライアントが ID を再利用した場合、1 つ目のクライアントに対する遅れた ``close()`` は 2 "
 "つ目のクライアントの行をそのまま残します。エントリが残らなくなると、ログファイルは削除されます。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:381
-#: 1d08f6084f064fa38dbccecc5a083b9f
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
 msgid ""
 "After the server stops, waiting and later ``palloc()`` calls return ``None`` "
 "in both automatic and manual mode, and a stopped instance cannot restart. "
 "Outstanding manual loans can still be returned with ``pfree(port)``; the "
-"last valid return removes the retained range registration. A single "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
 "control-connection disconnect is not a stop."
 msgstr ""
 "サーバーが停止すると、待機中およびその後の ``palloc()`` 呼び出しは自動モードと手動モードの両方で ``None`` "
 "を返し、停止したインスタンスは再起動できません。未返却の手動貸出は ``pfree(port)`` "
-"で引き続き返却でき、最後の有効な返却が保持された範囲登録を削除します。制御接続が 1 本切断されても停止ではありません。"
+"で引き続き返却でき、最後の有効な返却は保持された範囲登録の削除を試みます。削除が I/O "
+"エラーで失敗した場合でも返却自体は有効で、エラーは呼び出し元に伝播し、元の行は残ります。後から ``stop()`` を呼ぶと、別の ``pfree`` "
+"なしで削除を再試行します。``stop()`` "
+"の登録解除が失敗した場合もエラーを伝播し、行を再試行可能なまま残します。再試行が成功しても古いエラーは再送出されません。削除は引き続き元のレコード識別子で照合し、バックグラウンドの再試行ループは開始しません。 "
+"制御接続が 1 本切断されても停止ではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:106
 #: 86446f24345546d38e09ca68e4eea7ca

@@ -1785,8 +1785,8 @@ msgstr ""
 "`palloc` 메소드를 사용하면 포트를 얻을 수 있습니다. 이 기능을 사용할 때 할당 모드 감지기가 이 메서드에 이미 구현되어 "
 "있으므로 포트 할당 모드에 대해 걱정할 필요가 없습니다."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
-#: d80195a247c449cf8d6e8389bebdff40
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1317
+#: 25a34e177a5e487e916baec02322a222
 msgid ""
 "The `pfree` method allows you to free a port. Like the `palloc` method, you "
 "don't need to worry about the port allocation mode when using this method. "
@@ -1796,13 +1796,16 @@ msgid ""
 "concrete loan once; after the number is lent again, a second ``pfree`` with "
 "the old number would release the new loan. After `stop()` a valid return "
 "still releases an outstanding loan, and the last valid return releases the "
-"retained range registration."
+"retained range registration. If removing that registration fails, the return "
+"remains effective and the error propagates; a later `stop()` retries the "
+"removal without another `pfree`."
 msgstr ""
 "`pfree` 메서드는 포트를 해제합니다. `palloc` 메서드와 마찬가지로 이 메서드를 사용할 때 포트 할당 모드를 걱정할 필요가 "
 "없습니다. 수동 모드에서는 유효한 반환이 대출 하나를 제거하고 해당 방향의 커서만 조정합니다. 기본 포트, ``0``, 범위를 벗어난 "
 "번호, 대출되지 않은 번호 또는 반환된 번호를 반환해도 무시됩니다. 실제 대출마다 한 번씩 반환하세요. 번호가 다시 대출된 후 예전 "
 "번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다. `stop()` 후에도 유효한 반환은 미반환 대출을 해제하며, 마지막 "
-"유효 반환이 유지된 범위 등록을 해제합니다."
+"유효 반환이 유지된 범위 등록을 해제합니다. 그 등록 제거에 실패해도 반환은 유효하며 오류가 전파됩니다. 나중에 `stop()`을 "
+"호출하면 다른 `pfree` 없이 제거를 재시도합니다."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1001
 #: 6bd53cf6dcea462fbad9ca450e42eec4
@@ -2156,8 +2159,8 @@ msgstr ""
 "아무 작업도 하지 않음). 이전 ``alloc_port``/``free_port`` 또는 "
 "``hand_alloc_port``/``hand_free_port`` 도우미를 호출하지 마세요."
 
-#: ../../source/Network_APIs/TCP_Server_APIs.rst:222
-#: 941f480e37f540b9b283f1ceffcd861d
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:238
+#: 11e428c02b9546ada141251cbb26987a
 msgid ""
 "`stop()` is terminal for the server instance. It disables listener delivery, "
 "shuts down and closes accepted control sockets and the listening socket, "
@@ -2168,14 +2171,21 @@ msgid ""
 "receives ``None`` and cancels instead of binding port ``0``. The manually "
 "allocated range is released at stop only when no manual loans remain; "
 "otherwise the last valid `pfree` releases it. The instance cannot restart, "
-"and a single control-connection disconnect is not a stop."
+"and a single control-connection disconnect is not a stop. If removing the "
+"retained registration fails, `stop()` reports the cleanup failure and leaves "
+"the original row retryable; a later `stop()` retries without another "
+"`pfree`, and a successful retry does not re-raise the stale error. The last "
+"valid `pfree` itself still takes effect before the cleanup error propagates. "
+"No background retry loop is started."
 msgstr ""
 "`stop()`은 서버 인스턴스를 종료 상태로 만듭니다. 리스너 전달을 비활성화하고, 수락된 제어 소켓과 수신 소켓을 종료하고 닫으며, "
 "asyncio accept 루프가 사용 중이면 깨우고, 포트를 기다리는 호출자를 깨우고, `palloc()`이 두 할당 모드 모두에서 "
 "``None``을 반환하게 하며, 세션이 소유한 전송 리소스를 정리하고, 중단된 전송 진행을 영속화합니다. 로컬 포트를 기다리는 파일, "
 "공개 키, 릴레이 작업은 ``None``을 받고 포트 ``0``에 바인딩하지 않고 취소됩니다. 수동으로 할당한 범위는 수동 대출이 남아 "
 "있지 않을 때만 중지 시 해제됩니다. 그렇지 않으면 마지막 유효 `pfree`가 해제합니다. 인스턴스는 재시작할 수 없으며, 제어 연결 "
-"하나가 끊어지는 것은 중지가 아닙니다."
+"하나가 끊어지는 것은 중지가 아닙니다. 유지된 등록 제거에 실패하면 `stop()`은 정리 실패를 보고하고 원래 행을 재시도 가능한 "
+"상태로 남깁니다. 나중에 `stop()`을 호출하면 다른 `pfree` 없이 재시도하며, 재시도가 성공해도 오래된 오류는 다시 발생하지 "
+"않습니다. 마지막 유효 `pfree` 자체는 정리 오류가 전파되기 전에 유효하게 적용됩니다. 백그라운드 재시도 루프는 시작하지 않습니다."
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1006
 #: 9d3fa906d1824963859acfbc5df222c2

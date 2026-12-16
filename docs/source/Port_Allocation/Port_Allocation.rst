@@ -426,8 +426,14 @@ old number would release the new loan.
 After the server stops, waiting and later ``palloc()`` calls return ``None`` in
 both automatic and manual mode, and a stopped instance cannot restart.
 Outstanding manual loans can still be returned with ``pfree(port)``; the last
-valid return removes the retained range registration. A single
-control-connection disconnect is not a stop.
+valid return tries to remove the retained range registration. If that removal
+fails with an I/O error, the return itself still takes effect, the error
+propagates to the caller, and the original row remains. A later ``stop()``
+retries the removal without requiring another ``pfree``. A failed ``stop()``
+unregistration also propagates and leaves the row retryable; a successful retry
+does not raise the stale error. Deletion still matches the original record
+identity, and no background retry loop is started. A single control-connection
+disconnect is not a stop.
 
 The former additive ``file_palloc`` / ``file_pfree`` and subtractive
 ``spy_palloc`` / ``spy_pfree`` helpers are no longer public. Use ``palloc()``

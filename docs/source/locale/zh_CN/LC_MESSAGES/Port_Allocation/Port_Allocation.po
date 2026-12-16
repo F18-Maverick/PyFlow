@@ -792,17 +792,26 @@ msgstr ""
 "停止服务器会终止其手动范围。没有未归还借用时，停止会删除该服务器的登记行；否则该行会保留到最后一笔未归还借用被归还，且主监听端口保留项不视为借用。重复停止不能提前删除该行，也不能删除其他实例的登记行。客户端登记属于取得它的控制套接字。断开或替换该套接字会停止新的借用，并且**只有在没有端口借出时**才立即删除该行。如果第二个客户端随后复用了该 "
 "ID，对第一个客户端迟到的 ``close()`` 会保留第二个客户端的登记行。没有剩余条目时，日志文件会被删除。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:381
-#: 1d08f6084f064fa38dbccecc5a083b9f
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
 msgid ""
 "After the server stops, waiting and later ``palloc()`` calls return ``None`` "
 "in both automatic and manual mode, and a stopped instance cannot restart. "
 "Outstanding manual loans can still be returned with ``pfree(port)``; the "
-"last valid return removes the retained range registration. A single "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
 "control-connection disconnect is not a stop."
 msgstr ""
 "服务器停止后，等待中和之后的 ``palloc()`` 调用在自动和手动模式下都返回 ``None``，已停止的实例不能重新启动。未归还的手动借用仍可用 "
-"``pfree(port)`` 归还；最后一次有效归还会删除保留的范围登记。单条控制连接断开不等于停止。"
+"``pfree(port)`` 归还；最后一次有效归还会尝试删除保留的范围登记。如果删除因 I/O "
+"错误失败，归还本身仍然有效，错误会传播给调用者，原行会保留。之后调用 ``stop()`` 会在不需要再次 ``pfree`` "
+"的情况下重试删除。``stop()`` "
+"注销失败也会传播错误并使该行保持可重试；重试成功不会重新抛出过期错误。删除仍按原记录身份匹配，不会启动后台重试循环。 单条控制连接断开不等于停止。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:106
 #: 86446f24345546d38e09ca68e4eea7ca

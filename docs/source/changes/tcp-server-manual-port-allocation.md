@@ -79,3 +79,7 @@ Server public-key push, file receive, file send, resume send and forwarding rela
 ## Low-level receive setup errors propagate (F5)
 
 `file_transfer_mode_recv()` now closes its listener socket and re-raises unexpected listener setup failures instead of logging and returning `None`. A direct low-level caller receives the original exception type and `errno`; explicit cancellation and invalid-request exits still return. The built-in receive entry catches unexpected setup failures and logs them at its boundary, after cleanup, while its `finally` block still returns the operation's port ownership. Fixed-port conflict fallback, framework listener, announcement, accept and body-thread handoff cleanup remain unchanged.
+
+## Failed range unregistration remains retryable (F7)
+
+Server range cleanup now marks the retained registration released only after the original row is removed or confirmed absent. A failed final `pfree` cleanup still returns the real loan immediately and propagates the I/O error; the original row remains. Calling `stop()` again retries the unregistration without another `pfree`, including after a failed `stop()`, and a successful retry does not re-raise the stale error. Concurrent final returns and stops serialize the removal, the original record identity is still matched, and no background retry loop is started. Failed unregistration no longer escapes the shared executor's retirement path as a cached terminal error.

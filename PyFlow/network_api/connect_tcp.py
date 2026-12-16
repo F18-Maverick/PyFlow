@@ -4108,7 +4108,9 @@ class TCP_Server_Base:  # TCP server class
         again, a second ``pfree`` with the old number would release the new
         loan. After the server stops, a valid return still releases an
         outstanding manual loan, and the last return removes the retained
-        range registration.
+        range registration. If removing that registration fails, the return
+        remains effective, the error propagates and a later `stop()` retries
+        the unregistration.
 
         Args:
             port (int): Port to release.
@@ -8940,6 +8942,9 @@ class TCP_Server_Base:  # TCP server class
         is True.
         Waits for accepted custom tasks unless called by this instance's own
         worker. A handler that never returns can block an external stop indefinitely.
+        A failed range unregistration is reported by this call and remains
+        retryable by calling `stop()` again; a successful retry does not re-raise
+        the stale error. No background retry loop is started.
         Safe to call more than once.
         """
         with self._port_loan_condition:

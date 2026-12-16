@@ -243,7 +243,12 @@ and persists interrupted transfer progress. File, public-key and relay work that
 is waiting for a local port receives ``None`` and cancels instead of binding port
 ``0``. The manually allocated range is released at stop only when no manual loans
 remain; otherwise the last valid `pfree` releases it. The instance cannot restart,
-and a single control-connection disconnect is not a stop.
+and a single control-connection disconnect is not a stop. If removing the
+retained registration fails, `stop()` reports the cleanup failure and leaves the
+original row retryable; a later `stop()` retries without another `pfree`, and a
+successful retry does not re-raise the stale error. The last valid `pfree` itself
+still takes effect before the cleanup error propagates. No background retry loop
+is started.
 
 The custom-command executor then rejects new submissions and wakes callers waiting
 for capacity. Queued futures are cancelled. An external `stop()` waits without a
@@ -1319,7 +1324,9 @@ already returned is ignored. Return each concrete loan once;
 after the number is lent again, a second ``pfree`` with the
 old number would release the new loan. After `stop()` a valid return still
 releases an outstanding loan, and the last valid return releases the retained
-range registration.
+range registration. If removing that registration fails, the return remains
+effective and the error propagates; a later `stop()` retries the removal without
+another `pfree`.
 
 And there are the main functions for you to call, 
 and for more information about the port allocation 
