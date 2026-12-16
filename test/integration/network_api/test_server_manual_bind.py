@@ -225,8 +225,9 @@ def _make_file_client(server, tmp_path, name, *, encrypt=False, recv_dir=None):
         recv_dir = tmp_path / f"recv_{name}"
         recv_dir.mkdir()
     client.file_transfer_dir = str(recv_dir)
-    # Keep the receiver automatic so this suite observes only Server-side
-    # manual outbound ownership rather than a second client allocation policy.
+    # The manual-Server helper announces NO_LIMIT for client ranges so this
+    # suite observes only Server-side manual ownership; retain the pre-connect
+    # default for any path that allocates before that announcement arrives.
     client.is_hand_alloc_port = False
     return client, recv_dir
 
@@ -244,6 +245,10 @@ def _start_manual_file_server(
     }
     options.update(overrides)
     server = make_server(base, **options)
+    # This suite measures Server-side manual ownership. Announce NO_LIMIT for
+    # Client ranges so test Clients do not maintain a second manual range (and
+    # share the Client port registry) in each scenario.
+    server.each_client_port_range = "NO_LIMIT"
     _isolate_file_instance(server, tmp_path, "server")
     server_recv = tmp_path / "server_recv"
     server_recv.mkdir()
@@ -331,6 +336,7 @@ def _connected_file_client(server, tmp_path, name):
     assert wait_until(
         lambda: client.client_socket.getsockname() in server.clients, timeout=5
     )
+    assert wait_until(lambda: client.is_hand_alloc_port is False, timeout=5)
     return client, recv_dir
 
 
@@ -2940,6 +2946,7 @@ def test_file_outbound_manual_bind_race_reborrows_actual_port(
         assert all(
             server.min_port <= port <= server.max_port for port in released
         )
+        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
         assert set(loans) <= set(released)
         assert released[-1] == loans[-1]
         assert all(loan.port is None for _port, loan in borrowed)
@@ -3215,6 +3222,7 @@ def test_file_receive_manual_single_file_uses_and_releases_listener_loan(
         )
         listener_port = borrowed[0][0]
         assert server.min_port <= listener_port <= server.max_port
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert all(server.min_port <= port <= server.max_port for port in released)
         assert _assert_receive_announcements(server, announcements, accepted) == [
@@ -3271,6 +3279,7 @@ def test_file_receive_manual_bind_race_reborrows_and_announces_actual(
         assert loans[0] == borrowed[0][0]
         assert len(set(loans)) == len(loans)
         assert all(server.min_port <= port <= server.max_port for port in loans)
+        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
         assert set(loans) <= set(released)
         assert _assert_receive_announcements(server, announcements, accepted) == [
             loans[-1]
@@ -3411,6 +3420,7 @@ def test_file_receive_manual_resume_uses_listener_loan(
         )
         listener_port = borrowed[0][0]
         assert server.min_port <= listener_port <= server.max_port
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(server, announcements, accepted) == [
             listener_port
@@ -3452,6 +3462,7 @@ def test_file_receive_manual_public_key_push_uses_listener_loan(
         announced = _assert_receive_announcements(server, announcements, accepted)
         assert len(announced) == 1
         assert set(announced) <= {port for port, _loan in borrowed}
+        assert wait_until(lambda: set(announced) <= set(released), timeout=5)
         assert set(announced) <= set(released)
         assert all(loan.port is None for _port, loan in borrowed)
         assert True in push_results[initial_pushes:]
@@ -3493,6 +3504,7 @@ def test_file_receive_manual_listener_loan_released_before_body_finishes(
         assert all(loan.port is None for _port, loan in borrowed)
         assert server.all_allocated_ports_list == [server.port]
         listener_port = borrowed[0][0]
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(server, announcements, accepted) == [
             listener_port
@@ -3812,6 +3824,7 @@ def test_forward_relay_manual_first_uses_and_releases_upstream_listener_loan(
         )
         listener_port = borrowed[0][0]
         assert server.min_port <= listener_port <= server.max_port
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
             server, announcements, accepted, allow_extra=True
@@ -3871,6 +3884,7 @@ def test_forward_relay_manual_upload_not_connected_releases_listener(
             lambda: server.all_allocated_ports_list == [server.port],
             timeout=15,
         )
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert wait_until(lambda: not server._forward_relays, timeout=15)
         assert not (target_recv / src.name).exists()
@@ -3946,6 +3960,7 @@ def test_forward_relay_manual_one_to_many_skips_departed_target(
             timeout=15,
         )
         listener_port = borrowed[0][0]
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
             server, announcements, accepted, allow_extra=True
@@ -4025,6 +4040,7 @@ def test_forward_relay_manual_concurrent_relays_hold_distinct_listeners(
         assert len(announced) == 2
         assert len(set(announced)) == 2
         assert set(announced) == {port for port, _loan in borrowed}
+        assert wait_until(lambda: set(announced) <= set(released), timeout=5)
         assert set(announced) <= set(released)
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
@@ -4094,6 +4110,7 @@ def test_forward_relay_manual_replay_uses_and_releases_listener_loan(
             timeout=15,
         )
         listener_port = borrowed[0][0]
+        assert wait_until(lambda: listener_port in released, timeout=5)
         assert listener_port in released
         assert _assert_receive_announcements(
             server, announcements, accepted, allow_extra=True
@@ -4144,6 +4161,7 @@ def test_forward_relay_manual_fixed_allocator_falls_back_and_returns_original(
         borrowed_port, loan = borrowed[0]
         assert borrowed_port == fixed_port
         assert loan.port is None
+        assert wait_until(lambda: released == [fixed_port], timeout=15)
         assert released == [fixed_port]
         assert server.all_allocated_ports_list == [server.port]
         assert len(announcements) == 1
@@ -4217,6 +4235,7 @@ def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
         assert loans[0] == borrowed[0][0]
         assert len(set(loans)) == len(loans)
         assert all(server.min_port <= port <= server.max_port for port in loans)
+        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
         assert set(loans) <= set(released)
         assert _assert_receive_announcements(
             server, announcements, accepted, allow_extra=True
