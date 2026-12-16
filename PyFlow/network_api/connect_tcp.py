@@ -4849,35 +4849,56 @@ class TCP_Server_Base:  # TCP server class
             stopped = self._stopped
         if stopped:
             raise RuntimeError("Server has stopped")
-        client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if bind_port is not None:
-            client_sock.bind((self.host, bind_port))
-        client_sock.connect((server_host, server_port))
-        with self._port_loan_condition:
-            stopped = self._stopped
-        if stopped:
-            client_sock.close()
-            raise RuntimeError("Server has stopped")
+        loan = _ServerPortLoan(self)
+        client_sock = None
         stop_event = threading.Event()
 
         def receiver():
             """Handle the operation."""
-            while not stop_event.is_set():
-                try:
-                    client_sock.settimeout(1.0)
-                    data = self.receive_message(client_sock, self.recv_messages_chunk_len)
-                    if not data:
+            try:
+                while not stop_event.is_set():
+                    try:
+                        client_sock.settimeout(1.0)
+                        data = self.receive_message(client_sock, self.recv_messages_chunk_len)
+                        if not data:
+                            break
+                        if on_data:
+                            on_data(data, client_sock)
+                    except socket.timeout:
+                        continue
+                    except:
                         break
-                    if on_data:
-                        on_data(data, client_sock)
-                except socket.timeout:
-                    continue
-                except:
-                    break
-            client_sock.close()
+            finally:
+                client_sock.close()
 
-        recv_thread = threading.Thread(target=receiver, daemon=True)
-        recv_thread.start()
+        try:
+            if bind_port is None:
+                bind_port = loan.acquire()
+            if bind_port is not None:
+                client_sock = (
+                    _LoanedClientSocket(loan) if loan.port is not None
+                    else socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                )
+                bind_port = loan.bind_temporary(client_sock, bind_port)
+            if bind_port is None:
+                raise RuntimeError("No available port for temporary client")
+            with self._port_loan_condition:
+                stopped = self._stopped
+            if stopped:
+                raise RuntimeError("Server has stopped")
+            client_sock.connect((server_host, server_port))
+            with self._port_loan_condition:
+                stopped = self._stopped
+            if stopped:
+                raise RuntimeError("Server has stopped")
+            recv_thread = threading.Thread(target=receiver, daemon=True)
+            recv_thread.start()
+        except BaseException:
+            if client_sock is None:
+                loan.release()  # socket construction failed before ownership passed
+            else:
+                client_sock.close()
+            raise
         return client_sock, recv_thread, stop_event
 
     def broadcast(
