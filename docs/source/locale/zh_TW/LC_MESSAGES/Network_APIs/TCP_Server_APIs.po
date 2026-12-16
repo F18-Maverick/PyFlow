@@ -2271,6 +2271,22 @@ msgstr ""
 "自動模式、自訂 ``palloc`` 鉤子傳回的固定號碼，以及使用明確固定監聽埠的低層 ``file_transfer_mode_recv`` "
 "直接呼叫，維持原有的接收監聽回退行為，包括綁定埠 ``0`` 並公告 ``getsockname()`` 傳回的實際埠。"
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: cb491ad254b0488eaa5eb13105ffd537
+msgid ""
+"For all built-in Server send, public-key, resume, receive and forwarding "
+"transfers, a custom ``palloc`` hook that returns a fixed number without "
+"adding a manual loan is not recorded in the built-in ledger. Exiting the "
+"operation does not call the built-in ``pfree`` for that number, so an "
+"unrelated real loan with the same number remains. A paired custom ``pfree`` "
+"hook still receives the original number; a custom implementation that calls "
+"the base ``pfree`` is responsible for avoiding an unrelated release. An "
+"explicit caller port is never borrowed or returned by these operations."
+msgstr ""
+"在所有內建 Server 傳送、公鑰、續傳、接收與轉送操作中，自訂 ``palloc`` "
+"鉤子若未新增手動借用而傳回固定號碼，該號碼不會記入內建帳本。操作退出時不會為該號碼呼叫內建 ``pfree``，因此同號的無關真實借用會保留。配對的自訂 "
+"``pfree`` 鉤子仍會收到原號碼；自訂實作若呼叫基底 ``pfree``，需避免釋放無關借用。這些操作不會借用或歸還呼叫者顯式指定的埠。"
+
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
 #: fa4067f02f0346f2b1c292726bc2d134
 msgid ""

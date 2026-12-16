@@ -71,3 +71,7 @@ Automatic migration for a manual server now moves the main listening port to the
 ## Send retries stop after the Server stops (F3b)
 
 `file_transfer_mode()` no longer starts a new bind, connect or reborrow after `stop()` wins. A retry already in flight may finish its current system call, but the next retry checks the terminal state and returns without binding or connecting. `_ServerPortLoan.bind()` also checks the terminal state before each actual bind and before reborrowing after a bind conflict. The current socket is closed and the real loan returned once; live-instance retry, same-registration reborrow and fixed-port OS fallback behavior are unchanged.
+
+## Internal transfer cleanup frees only real loans (F4)
+
+Server public-key push, file receive, file send, resume send and forwarding relay cleanup now returns only the operation's real manual loan. If a custom `palloc()` hook returns a fixed number without inserting a loan, the built-in `pfree()` is not called, so an unrelated real loan with the same number is preserved. A paired custom `pfree()` hook still receives the original fixed number; a custom implementation that calls the base `pfree()` is responsible for not releasing an unrelated loan. Explicit caller ports remain the caller's responsibility. Real borrows, fixed-hook fallback and paired custom-pool notification behavior are otherwise unchanged.

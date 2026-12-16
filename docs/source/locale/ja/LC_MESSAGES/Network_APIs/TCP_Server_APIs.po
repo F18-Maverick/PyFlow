@@ -2421,6 +2421,24 @@ msgstr ""
 "``file_transfer_mode_recv`` の直接呼び出しは、ポート ``0`` へのバインドと ``getsockname()`` "
 "が返す実際のポートの告知を含む、従来の受信リスナーのフォールバックを維持します。"
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: cb491ad254b0488eaa5eb13105ffd537
+msgid ""
+"For all built-in Server send, public-key, resume, receive and forwarding "
+"transfers, a custom ``palloc`` hook that returns a fixed number without "
+"adding a manual loan is not recorded in the built-in ledger. Exiting the "
+"operation does not call the built-in ``pfree`` for that number, so an "
+"unrelated real loan with the same number remains. A paired custom ``pfree`` "
+"hook still receives the original number; a custom implementation that calls "
+"the base ``pfree`` is responsible for avoiding an unrelated release. An "
+"explicit caller port is never borrowed or returned by these operations."
+msgstr ""
+"サーバー組み込みの送信、公開鍵、再開、受信、転送のすべての処理では、手動借用を追加せずに固定番号を返すカスタム ``palloc`` "
+"フックは、組み込み台帳に記録されません。処理を終了しても、その番号に対して組み込みの ``pfree`` "
+"は呼ばれません。そのため、同じ番号の無関係な実際の借用は残ります。ペアのカスタム ``pfree`` フックは元の番号を引き続き受け取ります。基底の "
+"``pfree`` "
+"を呼び出すカスタム実装は、無関係な解放を避ける責任があります。呼び出し元が明示的に指定したポートは、これらの処理によって借用も返却もされません。"
+
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
 #: fa4067f02f0346f2b1c292726bc2d134
 msgid ""

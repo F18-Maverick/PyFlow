@@ -958,7 +958,7 @@ msgstr ""
 "``RuntimeError`` を発生させます。非競合のバインドエラーはソケットと借用をクリーンアップし、元のエラーを伝播します。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:471
-#: 85dcfe79a8bd4aa0bb1e63c4a902a366
+#: e9af627de80e4fa1bbea171e21bc5b57
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
@@ -968,13 +968,25 @@ msgid ""
 "the pre-bind state are checked again; if ``stop()`` wins before the actual "
 "bind, the current candidate is cleaned up and creation raises "
 "``RuntimeError`` without binding. A stop after the bind still fails "
-"delivery, closes the socket and returns its real loan once."
+"delivery, closes the socket and returns its real loan once. Internal file, "
+"public-key, resume and relay operations also consume only a real manual "
+"loan. If a fixed hook returns a number that is also held as an unrelated "
+"real loan, built-in ``pfree()`` is not called and that unrelated loan "
+"remains. When both ``palloc()`` and ``pfree()`` are overridden, the paired "
+"``pfree()`` hook still receives the original fixed number. A custom "
+"``pfree()`` that calls the base implementation is responsible for not "
+"releasing an unrelated real loan; an explicit caller port remains the "
+"caller's responsibility."
 msgstr ""
 "``palloc()`` を上書きして、サーバー登録から借用せずに固定番号を自分のプールから返す場合、PyFlow "
 "はそれを固定ポートとして扱います。その番号をプールに返す責任は拡張側に残ります。ソケットはその番号を返却しません。停止したサーバーは、このフックが呼ばれる前に "
 "``create_bound_socket()`` を拒否します。フックの戻り値とバインド前の状態は再度検査されます。実際のバインド前に "
 "``stop()`` が勝った場合、現在の候補はクリーンアップされ、作成はバインドせずに ``RuntimeError`` "
-"を発生させます。バインド後に停止した場合も交付には失敗し、ソケットを閉じて実際の借用を 1 回返却します。"
+"を発生させます。バインド後に停止した場合も交付には失敗し、ソケットを閉じて実際の借用を 1 回返却します。 "
+"ファイル、公開鍵、再開、リレーなどの内部処理も実際の手動借用のみを消費します。固定フックが、別の実際の借用として保持されている番号を返した場合、組み込みの "
+"``pfree()`` は呼ばれず、その無関係な借用は残ります。``palloc()`` と ``pfree()`` の両方を上書きした場合、ペアの "
+"``pfree()`` フックは元の固定番号を受け取ります。基底実装を呼び出すカスタム ``pfree()`` "
+"は、無関係な実際の借用を解放しない責任があります。呼び出し元が明示的に指定したポートは呼び出し元の責任です。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510

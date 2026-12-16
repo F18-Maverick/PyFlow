@@ -2685,6 +2685,28 @@ msgstr ""
 "приёмного слушателя, включая привязку к порту ``0`` и объявление "
 "фактического порта, возвращённого ``getsockname()``."
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: cb491ad254b0488eaa5eb13105ffd537
+msgid ""
+"For all built-in Server send, public-key, resume, receive and forwarding "
+"transfers, a custom ``palloc`` hook that returns a fixed number without "
+"adding a manual loan is not recorded in the built-in ledger. Exiting the "
+"operation does not call the built-in ``pfree`` for that number, so an "
+"unrelated real loan with the same number remains. A paired custom ``pfree`` "
+"hook still receives the original number; a custom implementation that calls "
+"the base ``pfree`` is responsible for avoiding an unrelated release. An "
+"explicit caller port is never borrowed or returned by these operations."
+msgstr ""
+"Во всех встроенных операциях Server по отправке, открытым ключам, "
+"возобновлению, приёму и ретрансляции пользовательский хук ``palloc``, "
+"возвращающий фиксированный номер без добавления ручного займа, не "
+"записывается во встроенный реестр. При завершении операции встроенный "
+"``pfree`` для этого номера не вызывается, поэтому посторонний реальный заём "
+"с тем же номером сохраняется. Парный пользовательский хук ``pfree`` "
+"по-прежнему получает исходный номер; пользовательская реализация, вызывающая "
+"базовый ``pfree``, обязана избегать освобождения постороннего займа. Явный "
+"порт вызывающего никогда не занимается и не возвращается этими операциями."
+
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
 #: fa4067f02f0346f2b1c292726bc2d134
 msgid ""

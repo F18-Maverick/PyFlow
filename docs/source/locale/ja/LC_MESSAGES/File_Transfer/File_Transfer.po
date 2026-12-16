@@ -1642,8 +1642,8 @@ msgstr ""
 "を発生させ、その操作だけが失敗します。登録、既存の借用、メインリスナー、既存の接続はそのまま残り、後続の借用は下限を再確認するため、下限を復元すれば同じサーバーを再起動や再接続なしで続けられます。プローブは呼び出し元の実際のバインドのために番号を予約しません。``palloc()`` "
 "を直接呼び出す呼び出し元は自分でバインドし、借用を返却する必要があります。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:689
-#: 60545db1b7534fc9b440b3562518c35d
+#: ../../source/File_Transfer/File_Transfer.rst:712
+#: 94b96f2e816b4f13a493ea45a46f1026
 msgid ""
 "For built-in Server file, folder, multiple-file, public-key and resume "
 "sends, a real manual borrow supplies the source port, an actual bind "
@@ -1653,13 +1653,20 @@ msgid ""
 "their previous direct-bind behavior. A fixed nonzero source port that is not "
 "a real manual loan, including one passed to low-level "
 "``file_transfer_mode``, retains the original fallback to an OS-assigned "
-"source port on a local bind or connect conflict."
+"source port on a local bind or connect conflict. When such an operation "
+"exits, only its real manual loan is returned. A fixed number from a custom "
+"hook is not passed to the built-in ``pfree``; a paired custom ``pfree`` hook "
+"still receives the original number, and a custom hook that calls the base "
+"implementation is responsible for not releasing an unrelated real loan."
 msgstr ""
 "サーバー組み込みのファイル、フォルダー、複数ファイル、公開鍵、再開の送信では、実際の手動借用が送信元ポートを提供します。実際のバインドが競合した場合はその借用を返却して同じ登録内で再借用し、転送はポート "
 "``0`` にフォールバックせず実際の送信元ポートを使用します。自動モードおよびカスタム ``palloc()`` "
 "フックが返す固定番号は、従来の直接バインド動作を維持します。実際の手動借用ではない固定の非ゼロ送信元ポートは、低レベル "
 "``file_transfer_mode`` に渡されたものを含め、ローカルのバインドまたは接続競合時に OS "
-"割り当ての送信元ポートへの従来のフォールバックを維持します。"
+"割り当ての送信元ポートへの従来のフォールバックを維持します。 "
+"このような操作が終了すると、実際の手動借用のみが返却されます。カスタムフックからの固定番号は組み込みの ``pfree`` "
+"に渡されません。ペアのカスタム ``pfree`` "
+"フックは元の番号を受け取り、基底実装を呼び出すカスタムフックは無関係な実際の借用を解放しない責任があります。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:271
 #: 752242fd3cd24b13885bd1fda53aadf2
@@ -1704,7 +1711,7 @@ msgstr ""
 "``0`` へのバインドと ``getsockname()`` からのポート告知を含む従来のリスナーフォールバックを維持します。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
-#: acb0e713a3a64602b0737be71effef3f
+#: 1abbb80bccb348ea978a2167782ae3d5
 msgid ""
 "The Server's native relay-upload listener uses the forwarding relay's real "
 "manual loan when one is available. The listener binds with the loan's "
@@ -1712,14 +1719,20 @@ msgid ""
 "reborrows in the same registration instead of using port ``0``; the "
 "four-token reply advertises the actual listening port. Automatic mode and "
 "fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
-"previous fallback, and that original fixed number is returned through the "
-"old ``pfree`` hook. The downstream target connections, the forwarded "
-"target/FID mapping and the forwarding protocol are unchanged."
+"previous fallback. For a fixed number that is not a real manual loan, "
+"internal cleanup notifies an overridden ``pfree`` hook with the original "
+"number but does not call the built-in ledger, so an unrelated real loan with "
+"that number is preserved; a custom ``pfree`` that calls the base "
+"implementation is responsible for avoiding such a release. The downstream "
+"target connections, the forwarded target/FID mapping and the forwarding "
+"protocol are unchanged."
 msgstr ""
 "サーバーのネイティブ転送アップストリームリスナーは、利用可能な場合は転送リレーの実際の手動借用を使用します。リスナーは借用の排他規則でバインドし、実際のバインドが競合に負けた場合はポート "
 "``0`` を使用せず、その借用を返却して同じ登録内で再借用します。4 トークンの応答は実際の待受ポートを告知します。自動モードおよびカスタムまたは代替 "
-"``palloc`` フックが返す固定番号は従来のフォールバックを維持し、その元の固定番号は従来の ``pfree`` "
-"フックで返却されます。ダウンストリームのターゲット接続、転送先/FID の対応、転送プロトコルは変更されません。"
+"``palloc`` "
+"フックが返す固定番号は従来のフォールバックを維持します。実際の手動借用ではない固定番号では、内部クリーンアップは元の番号で上書きされた "
+"``pfree`` フックに通知しますが、組み込み台帳は呼び出しません。そのため同じ番号の無関係な実際の借用は保持されます。基底実装を呼び出すカスタム "
+"``pfree`` は、そのような解放を避ける責任があります。ダウンストリームのターゲット接続、転送先/FID の対応、転送プロトコルは変更されません。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:1015
 #: eddcbdfddf23467d8522bbb5116cc2ac

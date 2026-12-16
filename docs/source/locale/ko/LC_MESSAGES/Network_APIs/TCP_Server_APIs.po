@@ -2406,6 +2406,24 @@ msgstr ""
 "``file_transfer_mode_recv`` 직접 호출은 포트 ``0`` 바인딩과 ``getsockname()``이 반환하는 실제 "
 "포트 알림을 포함한 이전 수신 리스너 폴백을 유지합니다."
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: cb491ad254b0488eaa5eb13105ffd537
+msgid ""
+"For all built-in Server send, public-key, resume, receive and forwarding "
+"transfers, a custom ``palloc`` hook that returns a fixed number without "
+"adding a manual loan is not recorded in the built-in ledger. Exiting the "
+"operation does not call the built-in ``pfree`` for that number, so an "
+"unrelated real loan with the same number remains. A paired custom ``pfree`` "
+"hook still receives the original number; a custom implementation that calls "
+"the base ``pfree`` is responsible for avoiding an unrelated release. An "
+"explicit caller port is never borrowed or returned by these operations."
+msgstr ""
+"서버 내장 전송, 공개 키, 재개, 수신, 전달의 모든 작업에서 수동 대출을 추가하지 않고 고정 번호를 반환하는 사용자 정의 "
+"``palloc`` 훅은 내장 장부에 기록되지 않습니다. 작업이 종료되어도 그 번호에 대해 내장 ``pfree``가 호출되지 않으므로 "
+"같은 번호의 무관한 실제 대출은 남습니다. 짝을 이루는 사용자 정의 ``pfree`` 훅은 원래 번호를 계속 받습니다. 기본 "
+"``pfree``를 호출하는 사용자 정의 구현은 무관한 해제를 피할 책임이 있습니다. 호출자가 명시한 포트는 이 작업들이 대출하거나 "
+"반환하지 않습니다."
+
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
 #: fa4067f02f0346f2b1c292726bc2d134
 msgid ""

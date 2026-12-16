@@ -919,7 +919,7 @@ msgstr ""
 "與借用，並傳播原始錯誤。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:471
-#: 85dcfe79a8bd4aa0bb1e63c4a902a366
+#: e9af627de80e4fa1bbea171e21bc5b57
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
@@ -929,13 +929,23 @@ msgid ""
 "the pre-bind state are checked again; if ``stop()`` wins before the actual "
 "bind, the current candidate is cleaned up and creation raises "
 "``RuntimeError`` without binding. A stop after the bind still fails "
-"delivery, closes the socket and returns its real loan once."
+"delivery, closes the socket and returns its real loan once. Internal file, "
+"public-key, resume and relay operations also consume only a real manual "
+"loan. If a fixed hook returns a number that is also held as an unrelated "
+"real loan, built-in ``pfree()`` is not called and that unrelated loan "
+"remains. When both ``palloc()`` and ``pfree()`` are overridden, the paired "
+"``pfree()`` hook still receives the original fixed number. A custom "
+"``pfree()`` that calls the base implementation is responsible for not "
+"releasing an unrelated real loan; an explicit caller port remains the "
+"caller's responsibility."
 msgstr ""
 "如果你重寫 ``palloc()``，從自己的池中提供固定號碼而不從伺服器登記中借用，PyFlow 會將其視為固定埠。你的擴充仍需負責將其歸還到該池；該 "
 "socket 不會歸還這個號碼。已停止的伺服器會在呼叫此鉤子之前拒絕 "
 "``create_bound_socket()``。鉤子傳回值與綁定前狀態會再次檢查；如果 ``stop()`` "
 "在實際綁定前勝出，目前候選會被清理，建立不會綁定並拋出 ``RuntimeError``。綁定後停止仍會導致交付失敗，關閉 socket "
-"並歸還一次真實借用。"
+"並歸還一次真實借用。 檔案、公鑰、續傳與轉送等內部操作也只消費真實的手動借用。如果固定鉤子傳回的號碼同時被另一筆真實借用持有，不會呼叫內建 "
+"``pfree()``，那筆無關借用會保留。同時重寫 ``palloc()`` 與 ``pfree()`` 時，配對的 ``pfree()`` "
+"鉤子仍會收到原固定號碼。自訂 ``pfree()`` 若呼叫基底實作，需自行避免釋放無關的真實借用；呼叫者顯式指定的埠仍由呼叫者負責。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510

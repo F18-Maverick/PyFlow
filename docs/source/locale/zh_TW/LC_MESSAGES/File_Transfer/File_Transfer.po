@@ -1528,8 +1528,8 @@ msgstr ""
 "``PermissionError``，只有該操作失敗。登記、已有借用、主監聽與已有連線保持不變，後續借用會重新檢查下界，因此恢復下界後同一伺服器無需重新啟動或重新連線即可繼續。探測不會為呼叫者的實際綁定保留號碼；直接呼叫 "
 "``palloc()`` 的呼叫者仍需自行綁定並歸還借用。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:689
-#: 60545db1b7534fc9b440b3562518c35d
+#: ../../source/File_Transfer/File_Transfer.rst:712
+#: 94b96f2e816b4f13a493ea45a46f1026
 msgid ""
 "For built-in Server file, folder, multiple-file, public-key and resume "
 "sends, a real manual borrow supplies the source port, an actual bind "
@@ -1539,11 +1539,17 @@ msgid ""
 "their previous direct-bind behavior. A fixed nonzero source port that is not "
 "a real manual loan, including one passed to low-level "
 "``file_transfer_mode``, retains the original fallback to an OS-assigned "
-"source port on a local bind or connect conflict."
+"source port on a local bind or connect conflict. When such an operation "
+"exits, only its real manual loan is returned. A fixed number from a custom "
+"hook is not passed to the built-in ``pfree``; a paired custom ``pfree`` hook "
+"still receives the original number, and a custom hook that calls the base "
+"implementation is responsible for not releasing an unrelated real loan."
 msgstr ""
 "伺服器內建的檔案、目錄、多檔案、公鑰與續傳傳送中，真實手動借用提供來源埠；實際綁定衝突時歸還該借用並在同一登記內重新借用，傳輸使用實際來源埠，而不是回退到埠 "
 "``0``。自動模式以及自訂 ``palloc()`` 鉤子傳回的固定號碼維持原有的直接綁定行為。不是真實手動借用的固定非零來源埠，包括傳給低層 "
-"``file_transfer_mode`` 的號碼，在本機綁定或連線衝突時保留回退到作業系統分配來源埠的原有行為。"
+"``file_transfer_mode`` 的號碼，在本機綁定或連線衝突時保留回退到作業系統分配來源埠的原有行為。 "
+"此類操作退出時只歸還真實手動借用。自訂鉤子傳回的固定號碼不會傳給內建 ``pfree``；配對的自訂 ``pfree`` "
+"鉤子仍會收到原號碼，自訂鉤子若呼叫基底實作，需避免釋放無關真實借用。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:271
 #: 752242fd3cd24b13885bd1fda53aadf2
@@ -1587,7 +1593,7 @@ msgstr ""
 "``0`` 並公告 ``getsockname()`` 傳回的埠。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:121
-#: acb0e713a3a64602b0737be71effef3f
+#: 1abbb80bccb348ea978a2167782ae3d5
 msgid ""
 "The Server's native relay-upload listener uses the forwarding relay's real "
 "manual loan when one is available. The listener binds with the loan's "
@@ -1595,13 +1601,19 @@ msgid ""
 "reborrows in the same registration instead of using port ``0``; the "
 "four-token reply advertises the actual listening port. Automatic mode and "
 "fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
-"previous fallback, and that original fixed number is returned through the "
-"old ``pfree`` hook. The downstream target connections, the forwarded "
-"target/FID mapping and the forwarding protocol are unchanged."
+"previous fallback. For a fixed number that is not a real manual loan, "
+"internal cleanup notifies an overridden ``pfree`` hook with the original "
+"number but does not call the built-in ledger, so an unrelated real loan with "
+"that number is preserved; a custom ``pfree`` that calls the base "
+"implementation is responsible for avoiding such a release. The downstream "
+"target connections, the forwarded target/FID mapping and the forwarding "
+"protocol are unchanged."
 msgstr ""
 "伺服器原生轉送上行監聽在可用時使用轉送中繼的真實手動借用。監聽器使用借用的獨占規則綁定；如果實際綁定競爭失敗，會歸還該借用並在同一登記內重新借用，而不是使用埠 "
 "``0``；四個 token 回覆公告實際監聽埠。自動模式以及自訂或替代 ``palloc`` "
-"鉤子傳回的固定號碼維持原有回退，且該原始固定號碼仍透過舊的 ``pfree`` 鉤子歸還。下行目標連線、轉送的目標/FID 對應與轉送協定均未改變。"
+"鉤子傳回的固定號碼維持原有回退。對於不是真實手動借用的固定號碼，內部清理會以原號碼通知被重寫的 ``pfree`` "
+"鉤子，但不會呼叫內建帳本，因此同號的無關真實借用會保留；自訂 ``pfree`` 若呼叫基底實作，需避免這種釋放。下行目標連線、轉送的目標/FID "
+"對應與轉送協定均未改變。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:1015
 #: eddcbdfddf23467d8522bbb5116cc2ac

@@ -1180,6 +1180,15 @@ low-level ``file_transfer_mode_recv`` calls with an explicit fixed source port
 keep the previous receive-listener fallback, including binding port ``0`` and
 advertising the actual port returned by ``getsockname()``.
 
+For all built-in Server send, public-key, resume, receive and forwarding
+transfers, a custom ``palloc`` hook that returns a fixed number without adding a
+manual loan is not recorded in the built-in ledger. Exiting the operation does
+not call the built-in ``pfree`` for that number, so an unrelated real loan with
+the same number remains. A paired custom ``pfree`` hook still receives the
+original number; a custom implementation that calls the base ``pfree`` is
+responsible for avoiding an unrelated release. An explicit caller port is never
+borrowed or returned by these operations.
+
 Client-to-server transfer flow:
 
 1. The client registers the sender FID on its actual control socket and sends

@@ -2278,6 +2278,23 @@ msgstr ""
 "自动模式、自定义 ``palloc`` 钩子返回的固定号码，以及使用显式固定监听端口的低层 ``file_transfer_mode_recv`` "
 "直接调用，保持原有的接收监听回退行为，包括绑定端口 ``0`` 并公告 ``getsockname()`` 返回的实际端口。"
 
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1183
+#: cb491ad254b0488eaa5eb13105ffd537
+msgid ""
+"For all built-in Server send, public-key, resume, receive and forwarding "
+"transfers, a custom ``palloc`` hook that returns a fixed number without "
+"adding a manual loan is not recorded in the built-in ledger. Exiting the "
+"operation does not call the built-in ``pfree`` for that number, so an "
+"unrelated real loan with the same number remains. A paired custom ``pfree`` "
+"hook still receives the original number; a custom implementation that calls "
+"the base ``pfree`` is responsible for avoiding an unrelated release. An "
+"explicit caller port is never borrowed or returned by these operations."
+msgstr ""
+"在所有内置 Server 发送、公钥、续传、接收和转发操作中，自定义 ``palloc`` "
+"钩子若不添加手动借用而返回固定号码，该号码不会记入内置账本。操作退出时不会为该号码调用内置 "
+"``pfree``，因此同号的无关真实借用会保留。配对的自定义 ``pfree`` 钩子仍会收到原号码；自定义实现若调用基类 "
+"``pfree``，需避免释放无关借用。这些操作不会借用或归还调用者显式指定的端口。"
+
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
 #: fa4067f02f0346f2b1c292726bc2d134
 msgid ""

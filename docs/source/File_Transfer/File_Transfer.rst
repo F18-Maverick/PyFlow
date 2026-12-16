@@ -123,10 +123,13 @@ manual loan when one is available. The listener binds with the loan's exclusive
 rule and, if the actual bind loses a race, returns that loan and reborrows in
 the same registration instead of using port ``0``; the four-token reply
 advertises the actual listening port. Automatic mode and fixed numbers returned
-by a custom or replacement ``palloc`` hook keep the previous fallback, and that
-original fixed number is returned through the old ``pfree`` hook. The downstream
-target connections, the forwarded target/FID mapping and the forwarding
-protocol are unchanged.
+by a custom or replacement ``palloc`` hook keep the previous fallback. For a
+fixed number that is not a real manual loan, internal cleanup notifies an
+overridden ``pfree`` hook with the original number but does not call the
+built-in ledger, so an unrelated real loan with that number is preserved; a
+custom ``pfree`` that calls the base implementation is responsible for avoiding
+such a release. The downstream target connections, the forwarded target/FID
+mapping and the forwarding protocol are unchanged.
 
 Dispatch matches the actual control socket and FID, not an address alone. Each
 relay target has an independent registration. The relay source allocates its
@@ -714,7 +717,11 @@ fixed numbers returned by a custom ``palloc()`` hook keep their previous
 direct-bind behavior. A fixed nonzero source port that is not a real manual
 loan, including one passed to low-level ``file_transfer_mode``, retains the
 original fallback to an OS-assigned source port on a local bind or connect
-conflict.
+conflict. When such an operation exits, only its real manual loan is returned.
+A fixed number from a custom hook is not passed to the built-in ``pfree``; a
+paired custom ``pfree`` hook still receives the original number, and a custom
+hook that calls the base implementation is responsible for not releasing an
+unrelated real loan.
 
 *Note: For more details about port allocation, please
 visit the Port Allocation API

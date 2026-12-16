@@ -476,6 +476,13 @@ this hook is called. The hook return and the pre-bind state are checked again;
 if ``stop()`` wins before the actual bind, the current candidate is cleaned up
 and creation raises ``RuntimeError`` without binding. A stop after the bind
 still fails delivery, closes the socket and returns its real loan once.
+Internal file, public-key, resume and relay operations also consume only a real
+manual loan. If a fixed hook returns a number that is also held as an unrelated
+real loan, built-in ``pfree()`` is not called and that unrelated loan remains.
+When both ``palloc()`` and ``pfree()`` are overridden, the paired ``pfree()``
+hook still receives the original fixed number. A custom ``pfree()`` that calls
+the base implementation is responsible for not releasing an unrelated real
+loan; an explicit caller port remains the caller's responsibility.
 
 **Temporary listeners and their loans**
 
