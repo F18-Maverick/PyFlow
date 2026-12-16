@@ -7434,6 +7434,10 @@ class TCP_Server_Base:  # TCP server class
         control = None
         loan = self._take_bind_loan(client_port)
 
+        def server_stopped():
+            with self._port_loan_condition:
+                return self._stopped
+
         def close_socket():
             """Handle the operation."""
             nonlocal file_running
@@ -7444,6 +7448,10 @@ class TCP_Server_Base:  # TCP server class
             client_file_socket.close()
 
         while True:
+            if server_stopped():
+                if loan is not None:
+                    loan.release()
+                return False
             try:
                 client_file_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 if loan is not None:
@@ -7460,13 +7468,21 @@ class TCP_Server_Base:  # TCP server class
                     self, fid, control_socket, client_file_socket, trans_type, 0
                 )
                 if loan is None:
+                    if server_stopped():
+                        raise RuntimeError("Server has stopped")
                     client_file_socket.bind((self.host, client_port))
+                if server_stopped():
+                    raise RuntimeError("Server has stopped")
                 client_file_socket.connect((server_address, server_port))
                 break
             except Exception as e:
                 self._transfer_handshakes.release_socket(control_socket, client_file_socket)
                 client_file_socket.close()
                 self._transfer_controls.release_owner(client_file_socket)
+                if server_stopped():
+                    if loan is not None:
+                        loan.release()
+                    return False
                 if loan is None and _should_fallback_local_port(client_port, e):
                     self._log(
                         f"file transfer source port {client_port} is not available ({e}); "
@@ -9049,6 +9065,9 @@ class _ServerPortLoan:
         host = self.server.host
         try:
             while self.port is not None:
+                with self.server._port_loan_condition:
+                    if self.server._stopped:
+                        break
                 port = self.port
                 if (
                     port >= _first_unprivileged_port(host)
@@ -9060,6 +9079,9 @@ class _ServerPortLoan:
                     break
                 self.contested.add(port)
                 self.release()
+                with self.server._port_loan_condition:
+                    if self.server._stopped:
+                        break
                 self.acquire()
         except BaseException:
             sock.close()
