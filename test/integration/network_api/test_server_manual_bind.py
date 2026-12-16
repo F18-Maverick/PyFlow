@@ -272,6 +272,19 @@ def _observe_transfer_borrows(server, monkeypatch):
     return borrowed
 
 
+def _observe_transfer_borrow_threads(server, monkeypatch):
+    records = []
+    real_borrow = server._borrow_transfer_port
+
+    def observed():
+        port, loan = real_borrow()
+        records.append((threading.get_ident(), port, loan))
+        return port, loan
+
+    monkeypatch.setattr(server, "_borrow_transfer_port", observed)
+    return records
+
+
 def _crypto_push_idle(server):
     with server._crypto_lock:
         return not server._crypto_push_active
@@ -293,6 +306,63 @@ def _record_accepted_peers(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "accept", accept)
     return records
+
+
+def _record_server_transfer_port_announcements(server, monkeypatch):
+    announcements = []
+    real_send = server.send_message
+
+    def send(target, message, *args, **kwargs):
+        if isinstance(message, str) and message.startswith("/server_file_transfer_port "):
+            parts = message.split()
+            try:
+                announcements.append((int(parts[1]), int(parts[2])))
+            except (IndexError, ValueError):
+                pass
+        return real_send(target, message, *args, **kwargs)
+
+    monkeypatch.setattr(server, "send_message", send)
+    return announcements
+
+
+def _server_receive_control(server, client):
+    client_addr = client.client_socket.getsockname()
+    assert wait_until(lambda: client_addr in server.clients, timeout=5)
+    return client_addr, server.clients[client_addr]["socket"]
+
+
+def _start_direct_receive(server, client, command):
+    client_addr, control = _server_receive_control(server, client)
+    return background_call(
+        server.file_transfer_server_recv_server_start,
+        f"{client_addr[0]}:{client_addr[1]}",
+        control,
+        command,
+    )
+
+
+def _accepted_manual_listener_ports(server, accepted):
+    return sorted(
+        local
+        for local, _peer in accepted
+        if local is not None and server.min_port <= local <= server.max_port
+    )
+
+
+def _assert_receive_announcements(server, announcements, accepted):
+    announced = sorted(port for port, _fid in announcements)
+    assert announced, "the receive listener was not announced"
+    assert announced == _accepted_manual_listener_ports(server, accepted)
+    assert all(server.min_port <= port <= server.max_port for port in announced)
+    return announced
+
+
+def _assert_port_rebindable(server, port):
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind((server.host, port))
+    finally:
+        probe.close()
 
 
 @pytest.fixture
@@ -2914,6 +2984,9 @@ def test_file_outbound_manual_crypto_and_file_send_overlap(
     ) = manual_crypto_pair
     borrowed.clear()
     released.clear()
+    thread_borrows = _observe_transfer_borrow_threads(server, monkeypatch)
+    main_thread_id = threading.get_ident()
+    outbound_threads = []
     unrelated = server.palloc()
     crypto_blocked = threading.Event()
     release_crypto = threading.Event()
@@ -2924,6 +2997,7 @@ def test_file_outbound_manual_crypto_and_file_send_overlap(
             str(filename) == str(server.crypto.pub_path)
             and kwargs.get("crypto") == "plain"
         ):
+            outbound_threads.append(threading.get_ident())
             crypto_blocked.set()
             if not release_crypto.wait(timeout=20):
                 return False
@@ -2943,8 +3017,14 @@ def test_file_outbound_manual_crypto_and_file_send_overlap(
         assert crypto_blocked.wait(timeout=20), (
             "server public-key push did not reach the blocked transfer"
         )
-        assert len(borrowed) == 1
-        crypto_port, crypto_loan = borrowed[0]
+        assert outbound_threads
+        outbound = [
+            (port, loan)
+            for tid, port, loan in thread_borrows
+            if tid == outbound_threads[0]
+        ]
+        assert len(outbound) == 1
+        crypto_port, crypto_loan = outbound[0]
         assert crypto_loan.port is not None
         assert crypto_loan.port == crypto_port
         assert unrelated in server.all_allocated_ports_list
@@ -2965,8 +3045,13 @@ def test_file_outbound_manual_crypto_and_file_send_overlap(
             lambda: received.exists() and received.read_bytes() == payload,
             timeout=15,
         )
-        assert len(borrowed) == 2
-        file_port, file_loan = borrowed[1]
+        main_loans = [
+            (port, loan)
+            for tid, port, loan in thread_borrows
+            if tid == main_thread_id
+        ]
+        assert len(main_loans) == 1
+        file_port, file_loan = main_loans[0]
         assert file_loan.port is None
         assert file_port not in server.all_allocated_ports_list
         assert crypto_loan.port is not None
@@ -3040,6 +3125,326 @@ def test_file_outbound_manual_connect_failure_retries_and_releases_loan(
     assert loan.port is None
     assert server.all_allocated_ports_list == [server.port]
     assert released == [client_port]
+
+
+def test_file_receive_manual_single_file_uses_and_releases_listener_loan(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    unrelated = server.palloc()
+    src = tmp_path / "upload.bin"
+    payload = b"manual receive payload\n" * 256
+    src.write_bytes(payload)
+    try:
+        client.file_transfer_client_recv_client_start(f'/file "{src}"', None)
+        received = Path(server.file_transfer_dir) / src.name
+        assert wait_until(
+            lambda: received.exists() and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port, unrelated],
+            timeout=15,
+        )
+        listener_port = borrowed[0][0]
+        assert server.min_port <= listener_port <= server.max_port
+        assert listener_port in released
+        assert all(server.min_port <= port <= server.max_port for port in released)
+        assert _assert_receive_announcements(server, announcements, accepted) == [
+            listener_port
+        ]
+        assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+    finally:
+        if unrelated in server.all_allocated_ports_list:
+            server.pfree(unrelated)
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_file_receive_manual_bind_race_reborrows_and_announces_actual(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    unrelated = server.palloc()
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    original_alloc = server.palloc
+    loans = []
+
+    def raced():
+        port = original_alloc()
+        if port and not loans:
+            thief.bind((server.host, port))
+            thief.listen(1)
+        loans.append(port)
+        return port
+
+    monkeypatch.setattr(server, "palloc", raced)
+    src = tmp_path / "conflict_upload.bin"
+    payload = b"manual receive conflict replacement\n" * 128
+    src.write_bytes(payload)
+    try:
+        client.file_transfer_client_recv_client_start(f'/file "{src}"', None)
+        received = Path(server.file_transfer_dir) / src.name
+        assert wait_until(
+            lambda: received.exists() and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(lambda: len(loans) >= 2, timeout=10)
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port, unrelated],
+            timeout=15,
+        )
+        assert loans[0] == borrowed[0][0]
+        assert len(set(loans)) == len(loans)
+        assert all(server.min_port <= port <= server.max_port for port in loans)
+        assert set(loans) <= set(released)
+        assert _assert_receive_announcements(server, announcements, accepted) == [
+            loans[-1]
+        ]
+        assert loans[0] not in [port for port, _fid in announcements]
+    finally:
+        thief.close()
+        if unrelated in server.all_allocated_ports_list:
+            server.pfree(unrelated)
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_file_receive_manual_folder_uses_listener_loans(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    folder = tmp_path / "data"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "a.txt").write_text("hello")
+    (folder / "sub" / "b.txt").write_text("world")
+    received = Path(server.file_transfer_dir) / "data"
+    client.folder_file_transfer_client_recv_client_start(
+        f'/file_folder "{folder}"'
+    )
+    assert wait_until(
+        lambda: (received / "a.txt").exists()
+        and (received / "a.txt").read_text() == "hello"
+        and (received / "sub" / "b.txt").exists()
+        and (received / "sub" / "b.txt").read_text() == "world",
+        timeout=20,
+    )
+    assert wait_until(
+        lambda: len(borrowed) == 2
+        and all(loan.port is None for _port, loan in borrowed),
+        timeout=15,
+    )
+    assert wait_until(
+        lambda: server.all_allocated_ports_list == [server.port],
+        timeout=15,
+    )
+    announced = _assert_receive_announcements(server, announcements, accepted)
+    assert len(announced) == 2
+    assert {port for port, _loan in borrowed} <= set(released)
+    assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+
+
+def test_file_receive_manual_multiple_files_use_listener_loans(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    first = tmp_path / "first.bin"
+    second = tmp_path / "second.bin"
+    first.write_bytes(b"first upload")
+    second.write_bytes(b"second upload")
+    received = Path(server.file_transfer_dir)
+    client.multiple_file_transfer_client_recv_client_start(
+        f'/multiple_file "{first}" "{second}"'
+    )
+    assert wait_until(
+        lambda: (received / first.name).exists()
+        and (received / first.name).read_bytes() == b"first upload"
+        and (received / second.name).exists()
+        and (received / second.name).read_bytes() == b"second upload",
+        timeout=20,
+    )
+    assert wait_until(
+        lambda: len(borrowed) == 2
+        and all(loan.port is None for _port, loan in borrowed),
+        timeout=15,
+    )
+    assert wait_until(
+        lambda: server.all_allocated_ports_list == [server.port],
+        timeout=15,
+    )
+    announced = _assert_receive_announcements(server, announcements, accepted)
+    assert len(announced) == 2
+    assert {port for port, _loan in borrowed} <= set(released)
+    assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+
+
+def test_file_receive_manual_resume_uses_listener_loan(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    unrelated = server.palloc()
+    src = tmp_path / "resume_upload.bin"
+    payload = b"manual receive resume payload\n" * 256
+    src.write_bytes(payload)
+    halfway = len(payload) // 2
+    received = Path(server.file_transfer_dir) / src.name
+    received.write_bytes(payload[:halfway])
+    fid = 204
+    client_addr = client.client_socket.getsockname()
+    server_control = server.clients[client_addr]["socket"]
+    server.file_recv_progress[fid] = [
+        halfway,
+        len(payload),
+        None,
+        str(received),
+        client_addr,
+    ]
+    upload_key = ((server.host, server.port), fid)
+    client.file_upload_progress[upload_key] = [
+        0,
+        len(payload),
+        None,
+        str(src),
+        (server.host, server.port),
+    ]
+    try:
+        assert server._request_resumes(client_addr, control_socket=server_control) == 1
+        assert wait_until(
+            lambda: received.stat().st_size == len(payload)
+            and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(lambda: fid not in server.file_recv_progress, timeout=10)
+        assert wait_until(
+            lambda: upload_key not in client.file_upload_progress, timeout=10
+        )
+        assert wait_until(
+            lambda: len(borrowed) == 1
+            and borrowed[0][1].port is None
+            and server.all_allocated_ports_list == [server.port, unrelated],
+            timeout=15,
+        )
+        listener_port = borrowed[0][0]
+        assert server.min_port <= listener_port <= server.max_port
+        assert listener_port in released
+        assert _assert_receive_announcements(server, announcements, accepted) == [
+            listener_port
+        ]
+    finally:
+        if unrelated in server.all_allocated_ports_list:
+            server.pfree(unrelated)
+    assert server.all_allocated_ports_list == [server.port]
+
+
+def test_file_receive_manual_public_key_push_uses_listener_loan(
+    manual_crypto_pair, monkeypatch, tmp_path
+):
+    (
+        server,
+        _client_b,
+        _recv_dir_b,
+        _fixture_tmp_path,
+        borrowed,
+        released,
+        push_results,
+    ) = manual_crypto_pair
+    borrowed.clear()
+    released.clear()
+    initial_pushes = len(push_results)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    client_c = None
+    try:
+        client_c, _recv_c = _make_file_client(
+            server, tmp_path, "client_c", encrypt=True
+        )
+        assert client_c.connect()
+        assert wait_until(lambda: len(push_results) > initial_pushes, timeout=20)
+        assert wait_until(lambda: _crypto_push_idle(server), timeout=20)
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port], timeout=20
+        )
+        announced = _assert_receive_announcements(server, announcements, accepted)
+        assert len(announced) == 1
+        assert set(announced) <= {port for port, _loan in borrowed}
+        assert set(announced) <= set(released)
+        assert all(loan.port is None for _port, loan in borrowed)
+        assert True in push_results[initial_pushes:]
+    finally:
+        if client_c is not None:
+            client_c.close()
+
+
+def test_file_receive_manual_listener_loan_released_before_body_finishes(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    body_waiting = threading.Event()
+    release_body = threading.Event()
+    real_notify = server._notify_file_received
+
+    def blocking_notify(*args, **kwargs):
+        body_waiting.set()
+        assert release_body.wait(timeout=20)
+        return real_notify(*args, **kwargs)
+
+    monkeypatch.setattr(server, "_notify_file_received", blocking_notify)
+    src = tmp_path / "body_handoff.bin"
+    payload = b"body handoff payload\n" * 256
+    src.write_bytes(payload)
+    uploading = background_call(
+        client.file_transfer_client_recv_client_start,
+        f'/file "{src}"',
+        None,
+    )
+    try:
+        assert body_waiting.wait(timeout=20)
+        assert not uploading.done()
+        assert borrowed
+        assert all(loan.port is None for _port, loan in borrowed)
+        assert server.all_allocated_ports_list == [server.port]
+        listener_port = borrowed[0][0]
+        assert listener_port in released
+        assert _assert_receive_announcements(server, announcements, accepted) == [
+            listener_port
+        ]
+        received = Path(server.file_transfer_dir) / src.name
+        assert received.exists() and received.read_bytes() == payload
+    finally:
+        release_body.set()
+        uploading.result(timeout=20)
+    assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+    assert server.all_allocated_ports_list == [server.port]
 
 
 def test_file_outbound_low_level_fixed_port_keeps_os_fallback(
@@ -3144,3 +3549,166 @@ def test_file_outbound_manual_bind_error_ends_operation(
         server._restore_transfer_binding(loan)
         loan.release()
         refusing.close()
+
+
+def test_file_receive_manual_listener_start_failure_releases_loan(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, _tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    real_listen = socket.socket.listen
+
+    def failing_listen(sock, *args, **kwargs):
+        try:
+            local = sock.getsockname()[1]
+        except OSError:
+            local = None
+        if local is not None and server.min_port <= local <= server.max_port:
+            raise OSError(errno.EADDRINUSE, "injected listen failure")
+        return real_listen(sock, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "listen", failing_listen)
+    future = _start_direct_receive(
+        server, client, '/file "listener_failure.bin" 8100'
+    )
+    future.result(timeout=5)
+    assert announcements == []
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert server._receive_transfers == {}
+    _assert_port_rebindable(server, port)
+
+
+def test_file_receive_manual_invalid_request_releases_loan(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, _tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    future = _start_direct_receive(
+        server, client, '/file "invalid_request.bin"'
+    )
+    future.result(timeout=5)
+    assert announcements == []
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert server._receive_transfers == {}
+    _assert_port_rebindable(server, port)
+
+
+@pytest.mark.parametrize("announcement_failure", ["false", "exception"])
+def test_file_receive_manual_announcement_failure_releases_loan(
+    manual_file_pair, monkeypatch, announcement_failure
+):
+    server, client, _recv_dir, _tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    attempts = []
+    real_send = server.send_message
+
+    def failing_send(target, message, *args, **kwargs):
+        if isinstance(message, str) and message.startswith(
+            "/server_file_transfer_port "
+        ):
+            attempts.append(message)
+            if announcement_failure == "exception":
+                raise ConnectionError("injected announcement failure")
+            return False
+        return real_send(target, message, *args, **kwargs)
+
+    monkeypatch.setattr(server, "send_message", failing_send)
+    future = _start_direct_receive(
+        server, client, '/file "announcement_failure.bin" 8102'
+    )
+    future.result(timeout=5)
+    assert len(attempts) == 1
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert server._receive_transfers == {}
+    _assert_port_rebindable(server, port)
+
+
+def test_file_receive_manual_accept_abort_releases_loan(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, _tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    real_accept = socket.socket.accept
+
+    def aborting_accept(sock, *args, **kwargs):
+        try:
+            local = sock.getsockname()[1]
+        except OSError:
+            local = None
+        if local is not None and server.min_port <= local <= server.max_port:
+            raise ConnectionAbortedError("injected accept abort")
+        return real_accept(sock, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "accept", aborting_accept)
+    future = _start_direct_receive(
+        server, client, '/file "accept_abort.bin" 8104'
+    )
+    future.result(timeout=5)
+    assert len(announcements) == 1
+    announced_port, _fid = announcements[0]
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert port == announced_port
+    assert loan.port is None
+    assert port in released
+    assert server.all_allocated_ports_list == [server.port]
+    assert server._receive_transfers == {}
+    _assert_port_rebindable(server, port)
+
+
+def test_file_receive_manual_handoff_failure_releases_listener_and_record(
+    manual_file_pair, monkeypatch
+):
+    server, client, _recv_dir, _tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    future = _start_direct_receive(
+        server, client, '/file "handoff_failure.bin" 8106'
+    )
+    assert wait_until(lambda: announcements, timeout=5)
+    listener_port = announcements[0][0]
+    real_start = threading.Thread.start
+    body_start_failed = threading.Event()
+
+    def failing_start(thread):
+        target = getattr(thread, "_target", None)
+        if getattr(target, "__name__", None) == "file_transfer_client_recv":
+            body_start_failed.set()
+            raise RuntimeError("injected body handoff failure")
+        return real_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    raw = socket.create_connection((server.host, listener_port), timeout=5)
+    try:
+        assert body_start_failed.wait(timeout=5)
+        future.result(timeout=5)
+    finally:
+        raw.close()
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert port == listener_port
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert server._receive_transfers == {}
+    assert not server.file_recv_progress
