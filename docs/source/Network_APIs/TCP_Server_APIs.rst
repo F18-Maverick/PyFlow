@@ -153,16 +153,21 @@ existing registrations. The range is not clipped and the server does not
 fall back to automatic mode. Automatic mode is not subject to these
 checks.
 
-Manual startup also skips a complete range whose data candidates are all
-privileged on the local address. The main port and whole range move together,
-preserving the step size and step count, until at least one data candidate is
-unprivileged. If no complete free compliant range exists, construction waits,
-releasing the registry lock between checks; it records no partial range and
-opens no listener while waiting. Read the final ``self.port`` after
-construction: the constructor argument is only the preferred base. An invalid
-configuration or an ordinary avoidance result outside ``1..65535`` still
-raises ``ValueError``; waiting for a compliant range is not a configuration
-error.
+Manual startup applies the privilege-floor rule. Automatic migration moves the
+main port to the local unprivileged floor and may move the whole range above
+recorded ranges, preserving the step size and step count. The final range may
+contain privileged data candidates, which borrowing skips. A user-configured
+privileged main port is kept only when recorded-range avoidance did not move
+it and its range already has an unprivileged data candidate; this exception
+does not apply to automatically chosen bases. With a floor of 1024, preferred
+port 800, step 1 and two range steps, the main port becomes 1024, the range is
+1022–1027, and only 1026, 1027 and 1025 can be borrowed. If no complete free
+compliant range exists, construction waits, releasing the registry lock
+between checks; it records no partial range and opens no listener while
+waiting. Read the final ``self.port`` after construction: the constructor
+argument is only the preferred base. An invalid configuration or an ordinary
+avoidance result outside ``1..65535`` still raises ``ValueError``; waiting for
+a compliant range is not a configuration error.
 
 The TCP Server Setup API will initialize all the necessary 
 parameters and resources for the TCP server.
@@ -1241,11 +1246,13 @@ and the maximum allocatable port is
 ``self.port+1+self.port_add_step*self.port_range_num``.
 
 *Note: The ``self.port`` starts as the ``port`` argument of the server
-class. For a manual server it may be moved above recorded ranges before
-registration; the recorded base and the range formulas above use the
-final ``self.port``. The ``self.port_add_step`` is the ``port_add_step``
-argument, and the ``self.port_range_num`` is the ``port_range_num``
-argument.*
+class. For a manual server it may be moved above recorded ranges and to
+the local unprivileged floor before registration. A configured
+privileged main port may remain when recorded-range avoidance did not
+move it and its range already has an unprivileged data candidate. The
+recorded base and the range formulas above use the final ``self.port``.
+The ``self.port_add_step`` is the ``port_add_step`` argument, and the
+``self.port_range_num`` is the ``port_range_num`` argument.*
 
 There are some relevant methods that can be used:
 

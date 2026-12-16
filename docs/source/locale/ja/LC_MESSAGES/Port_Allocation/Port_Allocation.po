@@ -795,17 +795,20 @@ msgstr ""
 "を試します。プローブは閉じられますが、呼び出し元のソケット用にポートを予約するものではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:69
-#: 66799ae881d9485e9eefbf74554c5ba0
+#: 08544247a2ea4c448c551d31d88096dc
 msgid ""
 "``port`` – the local range base in the formulas below (e.g., 65432). On a "
 "manual server this is the preferred base from the constructor; the final "
-"``self.port`` may be moved above recorded ranges before registration. A "
-"client prefers the server's port as its base, but can register its range "
-"elsewhere without changing the remote ``client.port``."
+"``self.port`` may be moved above recorded ranges and to the local "
+"unprivileged floor before registration. A configured privileged main port "
+"may remain when recorded-range avoidance did not move it and its range "
+"already has an unprivileged data candidate. A client prefers the server's "
+"port as its base, but can register its range elsewhere without changing the "
+"remote ``client.port``."
 msgstr ""
 "- ``port`` – 下記の式におけるローカル範囲の基準（例: "
 "65432）。手動サーバーでは、これはコンストラクターで指定された優先基準であり、最終的な ``self.port`` "
-"は登録前に記録済みの範囲の上へ移動されることがあります。クライアントはサーバーのポートを優先的な基準として使用しますが、リモートの "
+"は登録前に記録済みの範囲の上へ、およびローカルの非特権ポート下限まで移動されることがあります。設定された特権メインポートは、記録済み範囲の回避で移動されず、その範囲に非特権データ候補がすでにある場合にのみ残ります。クライアントはサーバーのポートを優先的な基準として使用しますが、リモートの "
 "``client.port`` を変更せずに範囲を別の場所に登録することもできます。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:298
@@ -838,38 +841,48 @@ msgstr ""
 "を返し、停止したインスタンスは再起動できません。未返却の手動貸出は ``pfree(port)`` "
 "で引き続き返却でき、最後の有効な返却が保持された範囲登録を削除します。制御接続が 1 本切断されても停止ではありません。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:104
-#: ae002b37ba8b41d28c37d06d77446fd7
+#: ../../source/Port_Allocation/Port_Allocation.rst:106
+#: 86446f24345546d38e09ca68e4eea7ca
 msgid ""
 "At manual startup, after recorded-range avoidance and the complete-range "
-"check, the server skips a range whose data candidates are all privileged on "
-"the local address. The main port and whole range move together, preserving "
-"the step size and step count, until at least one data candidate is "
-"unprivileged. If every such position is occupied by a live registration, the "
-"constructor waits, releasing the registry lock between checks; it records no "
-"partial range and opens no listener while waiting. The final base is "
-"``self.port``, not the constructor argument. An invalid configuration or an "
-"ordinary avoidance result outside ``1..65535`` still raises ``ValueError``; "
-"waiting for a compliant range is not a configuration error."
+"check, automatic migration moves the main port to the local unprivileged "
+"floor while keeping the step size and step count. The resulting range may "
+"include privileged data candidates; ``palloc()`` skips them. A "
+"user-configured privileged main port is kept only when recorded-range "
+"avoidance did not move it and the configured range already has an "
+"unprivileged data candidate; this exception does not apply to automatically "
+"chosen bases. For example, with a floor of 1024, preferred port 800, step 1 "
+"and two range steps, the main port becomes 1024, the range is 1022–1027, and "
+"only 1026, 1027 and 1025 can be borrowed. If no complete compliant range is "
+"free, the constructor waits, releasing the registry lock between checks; it "
+"records no partial range and opens no listener while waiting. The final base "
+"is ``self.port``, not the constructor argument. An invalid configuration or "
+"an ordinary avoidance result outside ``1..65535`` still raises "
+"``ValueError``; waiting for a compliant range is not a configuration error."
 msgstr ""
-"手動起動時、記録済み範囲の回避と完全範囲の検査の後、サーバーはローカルアドレス上でデータ候補がすべて特権ポートである範囲をスキップします。メインポートと範囲全体は、ステップサイズとステップ数を保ちながら、少なくとも "
-"1 "
-"つのデータ候補が非特権になるまで一緒に移動します。そのような位置がすべて有効な登録で埋まっている場合、コンストラクターは待機し、検査の合間に登録ロックを解放します。待機中は部分的な範囲を記録せず、リスナーも開きません。最終的な基準は "
+"手動起動時、記録済み範囲の回避と完全範囲の検査の後、自動移行はステップサイズとステップ数を保ちながら、メインポートをローカルの非特権ポート下限まで移動します。結果の範囲には特権データ候補が含まれることがあり、``palloc()`` "
+"はそれらをスキップします。ユーザーが設定した特権メインポートは、記録済み範囲の回避で移動されず、設定された範囲に非特権データ候補がすでにある場合にのみ残ります。この例外は自動的に選ばれた基準には適用されません。例えば、下限 "
+"1024、優先ポート 800、ステップ 1、範囲ステップ数 2 では、メインポートは 1024、範囲は 1022–1027 になり、借用できるのは "
+"1026、1027、1025 "
+"だけです。完全で準拠した空き範囲がない場合、コンストラクターは待機し、検査の合間に登録ロックを解放します。待機中は部分的な範囲を記録せず、リスナーも開きません。最終的な基準は "
 "``self.port`` であり、コンストラクター引数ではありません。不正な設定、または通常の回避結果が ``1..65535`` "
 "を外れる場合は引き続き ``ValueError`` を発生させます。準拠範囲を待つことは設定エラーではありません。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: cbee5a31b6d641d7abf3e8bd586ab7a4
+#: ../../source/Port_Allocation/Port_Allocation.rst:332
+#: 01a48963e72d43958dfd2cab61d4b781
 msgid ""
-"Startup selection for a manual server also skips ranges whose data "
-"candidates are all privileged and waits without the registry lock when no "
+"Startup selection for a manual server also applies the privilege-floor rule: "
+"automatic migration chooses a main port at or above the local unprivileged "
+"floor, while a configured privileged main port may remain only when "
+"recorded-range avoidance did not move it and its range already has an "
+"unprivileged data candidate. It waits without the registry lock when no "
 "complete compliant range is free. While waiting it adds no row and does not "
 "rewrite the valid registrations already on disk. The row it eventually "
 "writes uses the final ``self.port`` and range; invalid configuration or an "
 "out-of-range avoidance result still raises ``ValueError`` instead of "
 "waiting."
 msgstr ""
-"手動サーバーの起動選択も、データ候補がすべて特権ポートである範囲をスキップし、完全で準拠した空き範囲がない場合は登録ロックを解放して待機します。待機中は行を追加せず、ディスク上の有効な登録も書き換えません。最終的に書き込む行は最終的な "
+"手動サーバーの起動選択も特権下限の規則を適用します。自動移行はローカルの非特権ポート下限以上のメインポートを選び、設定された特権メインポートは、記録済み範囲の回避で移動されず、その範囲に非特権データ候補がすでにある場合にのみ残ることがあります。完全で準拠した空き範囲がない場合は登録ロックを解放して待機します。待機中は行を追加せず、ディスク上の有効な登録も書き換えません。最終的に書き込む行は最終的な "
 "``self.port`` と範囲を使用します。不正な設定や範囲外の回避結果は待機ではなく引き続き ``ValueError`` を発生させます。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:182

@@ -68,8 +68,10 @@ the client receives the range count for each control connection:
 
 - ``port`` – the local range base in the formulas below (e.g., 65432).
   On a manual server this is the preferred base from the constructor;
-  the final ``self.port`` may be moved above recorded ranges before
-  registration.
+  the final ``self.port`` may be moved above recorded ranges and to the
+  local unprivileged floor before registration. A configured privileged
+  main port may remain when recorded-range avoidance did not move it and
+  its range already has an unprivileged data candidate.
   A client prefers the server's port as its base, but can register its
   range elsewhere without changing the remote ``client.port``.
 - ``port_add_step`` – the step size for
@@ -102,15 +104,20 @@ registration or leave its lock file behind. Existing valid registrations
 are not rewritten. Automatic mode is not subject to these checks.
 
 At manual startup, after recorded-range avoidance and the complete-range
-check, the server skips a range whose data candidates are all privileged on
-the local address. The main port and whole range move together, preserving
-the step size and step count, until at least one data candidate is
-unprivileged. If every such position is occupied by a live registration, the
-constructor waits, releasing the registry lock between checks; it records no
-partial range and opens no listener while waiting. The final base is
-``self.port``, not the constructor argument. An invalid configuration or an
-ordinary avoidance result outside ``1..65535`` still raises ``ValueError``;
-waiting for a compliant range is not a configuration error.
+check, automatic migration moves the main port to the local unprivileged
+floor while keeping the step size and step count. The resulting range may
+include privileged data candidates; ``palloc()`` skips them. A user-configured
+privileged main port is kept only when recorded-range avoidance did not move
+it and the configured range already has an unprivileged data candidate; this
+exception does not apply to automatically chosen bases. For example, with a
+floor of 1024, preferred port 800, step 1 and two range steps, the main port
+becomes 1024, the range is 1022–1027, and only 1026, 1027 and 1025 can be
+borrowed. If no complete compliant range is free, the constructor waits,
+releasing the registry lock between checks; it records no partial range and
+opens no listener while waiting. The final base is ``self.port``, not the
+constructor argument. An invalid configuration or an ordinary avoidance
+result outside ``1..65535`` still raises ``ValueError``; waiting for a
+compliant range is not a configuration error.
 
 Two independent allocation “directions” are maintained. On the server:
 
@@ -322,12 +329,15 @@ registers after accepting a numeric range announcement. Both use the persistent 
   a killed instance is only kept if its pid was reused by an
   unrelated process before the next allocation.
 
-Startup selection for a manual server also skips ranges whose data candidates
-are all privileged and waits without the registry lock when no complete
-compliant range is free. While waiting it adds no row and does not rewrite the
-valid registrations already on disk. The row it eventually writes uses the
-final ``self.port`` and range; invalid configuration or an out-of-range
-avoidance result still raises ``ValueError`` instead of waiting.
+Startup selection for a manual server also applies the privilege-floor rule:
+automatic migration chooses a main port at or above the local unprivileged
+floor, while a configured privileged main port may remain only when
+recorded-range avoidance did not move it and its range already has an
+unprivileged data candidate. It waits without the registry lock when no
+complete compliant range is free. While waiting it adds no row and does not
+rewrite the valid registrations already on disk. The row it eventually writes
+uses the final ``self.port`` and range; invalid configuration or an
+out-of-range avoidance result still raises ``ValueError`` instead of waiting.
 
 Stopping a server is terminal for its manual range. A stop with no outstanding
 loans removes its row; otherwise the row remains until the last outstanding loan

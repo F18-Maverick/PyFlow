@@ -761,16 +761,20 @@ msgstr ""
 "``client_host`` 上執行 ``bind()``。探測通訊端會關閉；它不會為呼叫者的通訊端保留該埠。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:69
-#: 66799ae881d9485e9eefbf74554c5ba0
+#: 08544247a2ea4c448c551d31d88096dc
 msgid ""
 "``port`` – the local range base in the formulas below (e.g., 65432). On a "
 "manual server this is the preferred base from the constructor; the final "
-"``self.port`` may be moved above recorded ranges before registration. A "
-"client prefers the server's port as its base, but can register its range "
-"elsewhere without changing the remote ``client.port``."
+"``self.port`` may be moved above recorded ranges and to the local "
+"unprivileged floor before registration. A configured privileged main port "
+"may remain when recorded-range avoidance did not move it and its range "
+"already has an unprivileged data candidate. A client prefers the server's "
+"port as its base, but can register its range elsewhere without changing the "
+"remote ``client.port``."
 msgstr ""
 "- ``port`` – 下面公式中的本機範圍基底（例如 65432）。對於手動伺服器，這是建構子提供的首選基底；最終的 ``self.port`` "
-"可能在登記前被移動到已有範圍之上。用戶端優先使用伺服器的埠作為其基底，但也可以在不改變遠端 ``client.port`` 的情況下將範圍登記到別處。"
+"可能在登記前被移動到已有範圍之上以及本機非特權埠下界。設定的特權主埠僅在記錄範圍的避讓未移動它，且其範圍已有非特權資料候選時保留。用戶端優先使用伺服器的埠作為其基底，但也可以在不改變遠端 "
+"``client.port`` 的情況下將範圍登記到別處。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:298
 #: 24c63cd2a120467aa48f00985e16d340
@@ -801,36 +805,47 @@ msgstr ""
 "``None``，已停止的執行個體不能重新啟動。未歸還的手動借用仍可用 ``pfree(port)`` "
 "歸還；最後一次有效歸還會刪除保留的範圍登記。單一控制連線中斷不等於停止。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:104
-#: ae002b37ba8b41d28c37d06d77446fd7
+#: ../../source/Port_Allocation/Port_Allocation.rst:106
+#: 86446f24345546d38e09ca68e4eea7ca
 msgid ""
 "At manual startup, after recorded-range avoidance and the complete-range "
-"check, the server skips a range whose data candidates are all privileged on "
-"the local address. The main port and whole range move together, preserving "
-"the step size and step count, until at least one data candidate is "
-"unprivileged. If every such position is occupied by a live registration, the "
-"constructor waits, releasing the registry lock between checks; it records no "
-"partial range and opens no listener while waiting. The final base is "
-"``self.port``, not the constructor argument. An invalid configuration or an "
-"ordinary avoidance result outside ``1..65535`` still raises ``ValueError``; "
-"waiting for a compliant range is not a configuration error."
+"check, automatic migration moves the main port to the local unprivileged "
+"floor while keeping the step size and step count. The resulting range may "
+"include privileged data candidates; ``palloc()`` skips them. A "
+"user-configured privileged main port is kept only when recorded-range "
+"avoidance did not move it and the configured range already has an "
+"unprivileged data candidate; this exception does not apply to automatically "
+"chosen bases. For example, with a floor of 1024, preferred port 800, step 1 "
+"and two range steps, the main port becomes 1024, the range is 1022–1027, and "
+"only 1026, 1027 and 1025 can be borrowed. If no complete compliant range is "
+"free, the constructor waits, releasing the registry lock between checks; it "
+"records no partial range and opens no listener while waiting. The final base "
+"is ``self.port``, not the constructor argument. An invalid configuration or "
+"an ordinary avoidance result outside ``1..65535`` still raises "
+"``ValueError``; waiting for a compliant range is not a configuration error."
 msgstr ""
-"手動啟動時，在完成對已登記範圍的避讓與完整範圍檢查後，伺服器會略過所有資料候選在本機位址上均為特權埠的範圍。主埠與整個範圍一起移動，保持步長與步數，直到至少有一個資料候選為非特權埠。如果每個這樣的位置都被仍有效的登記佔用，建構器會等待，並在檢查之間釋放登記鎖；等待期間不寫入部分範圍，也不開啟監聽器。最終基準是 "
+"手動啟動時，在完成對已登記範圍的避讓與完整範圍檢查後，自動遷移會在保持步長與步數的同時，將主埠移動到本機非特權埠下界。結果範圍可能包含特權資料候選；``palloc()`` "
+"會略過它們。使用者設定的特權主埠僅在記錄範圍的避讓未移動它，且所設定範圍已有非特權資料候選時保留；此例外不適用於自動選出的基底。例如，下界 "
+"1024、首選埠 800、步長 1、範圍步數 2 時，主埠變為 1024，範圍為 1022–1027，只能借用 1026、1027 與 "
+"1025。如果不存在完整且空閒的合規範圍，建構器會等待，並在檢查之間釋放登記鎖；等待期間不寫入部分範圍，也不開啟監聽器。最終基準是 "
 "``self.port``，而不是建構參數。非法設定或一般避讓結果超出 ``1..65535`` 時仍拋出 "
 "``ValueError``；等待合規範圍不屬於設定錯誤。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: cbee5a31b6d641d7abf3e8bd586ab7a4
+#: ../../source/Port_Allocation/Port_Allocation.rst:332
+#: 01a48963e72d43958dfd2cab61d4b781
 msgid ""
-"Startup selection for a manual server also skips ranges whose data "
-"candidates are all privileged and waits without the registry lock when no "
+"Startup selection for a manual server also applies the privilege-floor rule: "
+"automatic migration chooses a main port at or above the local unprivileged "
+"floor, while a configured privileged main port may remain only when "
+"recorded-range avoidance did not move it and its range already has an "
+"unprivileged data candidate. It waits without the registry lock when no "
 "complete compliant range is free. While waiting it adds no row and does not "
 "rewrite the valid registrations already on disk. The row it eventually "
 "writes uses the final ``self.port`` and range; invalid configuration or an "
 "out-of-range avoidance result still raises ``ValueError`` instead of "
 "waiting."
 msgstr ""
-"手動伺服器的啟動選擇也會略過所有資料候選均為特權埠的範圍，並在沒有完整合規空閒範圍時釋放登記鎖並等待。等待期間不新增登記列，也不改寫磁碟上已有的有效登記。最終寫入的登記列使用最終的 "
+"手動伺服器的啟動選擇也適用非特權埠下界規則：自動遷移選擇達到本機非特權埠下界的主埠，而設定的特權主埠僅在記錄範圍的避讓未移動它，且其範圍已有非特權資料候選時保留。沒有完整合規空閒範圍時，它會釋放登記鎖並等待。等待期間不新增登記列，也不改寫磁碟上已有的有效登記。最終寫入的登記列使用最終的 "
 "``self.port`` 與範圍；非法設定或越界的避讓結果仍拋出 ``ValueError``，而不是等待。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:182
