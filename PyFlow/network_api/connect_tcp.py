@@ -4150,20 +4150,31 @@ class TCP_Server_Base:  # TCP server class
             PermissionError: If the manual range has no unprivileged candidate.
             OSError: If binding fails for a non-retryable reason.
         """
+        with self._port_loan_condition:
+            if self._stopped:
+                raise RuntimeError("Server has stopped")
         loan = _ServerPortLoan(self)
         port = loan.acquire()
         if port is None:
             raise RuntimeError("No available port for bound socket")
         sock = None
         try:
+            with self._port_loan_condition:
+                if self._stopped:
+                    raise RuntimeError("Server has stopped")
             sock = (
                 _LoanedClientSocket(loan) if loan.port is not None
                 else socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             )
+            with self._port_loan_condition:
+                if self._stopped:
+                    raise RuntimeError("Server has stopped")
             bound = loan.bind_temporary(sock, port)
             with self._port_loan_condition:
-                if bound is None or self._stopped:
+                if bound is None:
                     raise RuntimeError("No available port for bound socket")
+                if self._stopped:
+                    raise RuntimeError("Server has stopped")
             return sock
         except BaseException:
             if sock is None:
