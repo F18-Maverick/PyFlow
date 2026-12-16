@@ -2,16 +2,16 @@
 
 报告日期：2026-12-16
 
-基线：`8db3807`；分支：`codex/b1-1-server-port-allocation`；报告编写时 HEAD：`7daa5a8`。本报告随后单独提交。
+基线：`8db3807`；分支：`codex/b1-1-server-port-allocation`；报告编写时 HEAD：`c99557d`。本报告当前版本随后单独提交。
 
 ## 1. 结论与状态
 
-- S01–S13 的产品、永久回归测试和用户文档均已分别提交。13 个产品提交、13 个测试提交、13 个文档提交（其中 S02 有一个后续文档澄清提交），另有需求卡、独立计划和 CI 测试稳定性各一个提交；自基线起共 42 个原子/材料提交，本报告本身随后单独提交，不计入该数字。
+- S01–S13 的产品、永久回归测试和用户文档均已分别提交。13 个产品提交、13 个原子测试提交、13 个文档提交（其中 S02 有一个后续文档澄清提交），另有需求卡、独立计划各一个提交和 2 个 CI 测试隔离提交；自基线起共 43 个原子/材料提交，本报告本身随后单独提交，不计入该数字。
 - 需求卡 [B1.1](tcp-server-manual-port-allocation-requirements.md) 和 [独立计划](tcp-server-manual-port-allocation-plan.md) 已提交；需求卡和计划顶部保留编写时的“待审/未开始”文字，本次没有改写，实际交付状态以本报告和提交历史为准。
 - 本地总验收按计划第 5 节重跑 V1–V5 和 M，全部 `exit 0`：**363 passed**（V1 94、V2 50、V3 45、V4 40、V5 9、M 125）。环境为 Linux x86_64、`python3.14t` 3.14.4。
 - Sphinx HTML 构建 exit 0，保留原有 2 条警告；`git diff --check 8db3807..HEAD` 通过。
 - AST 对照基线：只新增 `TCP_Server_Base.create_bound_socket`，没有删除或改变公开方法签名。没有新增或修改 CI、依赖、覆盖率策略、线协议或持久化格式。
-- 本报告不声明人工最终验收已通过，也未推送或合并。GitHub Actions 的 Linux Python 3.13 和 Windows Python 3.12 失败已在测试隔离提交中修正，但修改后的平台 CI 仍需在远端复跑确认。
+- 本报告不声明人工最终验收已通过，也未推送或合并。GitHub Actions 的 Linux Python 3.11/3.12/3.13 和 Windows 失败已在测试隔离提交中修正，但修改后的平台 CI 仍需在远端复跑确认。
 
 ## 2. 需求卡路径逐条对照
 
@@ -81,15 +81,15 @@ Server 仍按实例登记一个主端口及完整候选段。构造和启动时�
 | S12 文件收件 | `a421699` | `db3bfcd` | `b09d052` | 监听器实际公告与交接清理 |
 | S13 原生转发 | `89255d5` | `8f78ad9` | `f690f44` | 上行监听借用、重放和固定替代 |
 | 任务材料 | — | — | `c9a3cec`、`8845334` | 需求卡与独立计划 |
-| CI 测试隔离 | — | `7daa5a8` | — | 修复两个平台相关的端口占用/测试隔离用例 |
+| CI 测试隔离 | — | `7daa5a8`、`c99557d` | — | 修复平台相关的端口占用、转发清理和客户测试范围隔离 |
 
-上述原子与材料共 42 个提交：13 个产品、13 个测试、13 个文档（含 S02 的后续澄清）、2 个需求卡/计划提交和 1 个 CI 测试隔离提交；本报告随后单独提交。所有产品、测试、文档均按原子分开提交。
+上述原子与材料共 43 个提交：13 个产品、13 个原子测试、13 个文档（含 S02 的后续澄清）、2 个需求卡/计划提交和 2 个 CI 测试隔离提交；本报告随后单独提交。所有产品、测试、文档均按原子分开提交。
 
 ## 5. 最终验收命令与机械结果
 
 ### 5.1 本地运行
 
-在仓库根目录、最终 HEAD `7daa5a8` 上运行：
+在仓库根目录、最终 HEAD `c99557d` 上运行：
 
 ```bash
 U=test/unit/network_api
@@ -121,12 +121,12 @@ python3.14t -B -m pytest -p no:cacheprovider -q --tb=short -rs \
 
 | 套件 | 结果 | 退出码 | 用时 |
 |---|---|---|---|
-| V1 | 94 passed | 0 | 5.75s |
-| V2 | 50 passed | 0 | 38.69s |
-| V3 | 45 passed | 0 | 25.48s |
-| V4 | 40 passed | 0 | 95.56s |
-| V5 | 9 passed | 0 | 63.38s |
-| M | 125 passed | 0 | 68.44s |
+| V1 | 94 passed | 0 | 5.93s |
+| V2 | 50 passed | 0 | 46.80s |
+| V3 | 45 passed | 0 | 24.79s |
+| V4 | 40 passed | 0 | 95.03s |
+| V5 | 9 passed | 0 | 60.01s |
+| M | 125 passed | 0 | 63.90s |
 | 合计 | **363 passed** | **0** | — |
 
 ### 5.2 机械检查
@@ -139,27 +139,37 @@ python3.14t -B -m pytest -p no:cacheprovider -q --tb=short -rs \
 
 ### 5.3 CI 失败与测试隔离修正
 
-2026-12-16 的 GitHub Actions 全仓运行出现两个失败，均来自 `test_server_manual_bind.py`：
+两轮 GitHub Actions 全仓运行发现了以下 `test_server_manual_bind.py` 失败；产品代码未改。
 
-- Linux Python 3.13：`test_manual_port_waiters_get_one_new_holder_per_return` 假定固定 35506–35513 段全部可绑；CI 环境中 35507 当时被临时占用，`palloc` 正确跳过了被占用的 35507，导致固定序列断言失败。修正提交 `7daa5a8` 改用动态空闲段并相对计算期望序列。修正后 M 125 passed；另在本机用独立 socket 持续占用 35507 时该用例仍通过。
-- Windows Python 3.12：`test_temporary_extensions_survive_control_disconnect_and_stop` 的 raw control socket 本地端口未限制在 Server 手动范围之外；在 Windows 上该连接与临时扩展的候选端口发生冲突，`connect` 报 WinError 10048。修正提交 `7daa5a8` 让该控制 socket 显式绑定到手动范围外的端口并断言隔离。该修正只改测试，不改产品。
+第一轮，修正提交 `7daa5a8`：
+
+- Linux Python 3.13：`test_manual_port_waiters_get_one_new_holder_per_return` 假定固定 35506–35513 段全部可绑；CI 环境中 35507 当时被临时占用，`palloc` 正确跳过了被占用的 35507，导致固定序列断言失败。测试改用动态空闲段并相对计算期望序列。另在本机用独立 socket 持续占用 35507 时该用例仍通过。
+- Windows Python 3.12：`test_temporary_extensions_survive_control_disconnect_and_stop` 的 raw control socket 本地端口未限制在 Server 手动范围之外；在 Windows 上该连接与临时扩展的候选端口发生冲突，`connect` 报 WinError 10048。测试让该控制 socket 显式绑定到手动范围外的端口并断言隔离。
+
+第二轮，修正提交 `c99557d`：
+
+- Linux Python 3.11 与 Windows Python 3.12：`test_forward_relay_manual_fixed_allocator_falls_back_and_returns_original` 在目标文件完成时就断言 `released`，早于转发线程的最终清理，出现 `[] != [fixed_port]`。测试改为等待释放记录和最终清理完成。
+- Linux Python 3.12：`test_forward_relay_manual_upload_not_connected_releases_listener` 的 `finally` 中 `target.close()` 读取空的 `clients_port_info.log`，在 `ast.literal_eval` 处报 `SyntaxError`。该测试本应只观察 Server 手动借用；但 Client 连接会重置预置策略，Server 又向 Client 宣布手动范围，导致多个测试 Client 维护共享的 Client 端口登记。修正后手动测试 Server 对 Client 宣布 `NO_LIMIT`，测试 Client 保持自动；同时为释放断言增加等待。这是测试范围隔离修正，B1.1 没有修改 Client 端口登记和文件锁行为。
+
+第二轮的两个失败用例由同一修复提交覆盖后，连续 20 轮重复运行通过；最终 HEAD 上完整 M 为 125 passed。最终平台 CI 仍需在 `c99557d` 之后重跑 Linux 3.11/3.12/3.13 与 Windows 版本。
 
 另外，S13 文档提交按计划更新了 F 的转发监听/恢复段和 N，并额外修正了 S 中旧的 relay listener fallback 句子：S13 已使 Server relay-upload listener 使用真实手动借用，旧句子不再准确，新句子指向 F 的转发规则；G 未在 S13 文档清单内，保持原通用表述。
 
-修正前 CI 的原结果分别为 Linux 1274 passed/1 skipped/1 failed、Windows 1272 passed/3 skipped/1 failed。当前环境无法复跑 Windows 3.12 和 Linux 3.13；上述平台 CI 需要在 `7daa5a8` 后重新触发，不能将本报告的本地结果当作平台 CI 已绿。
+第一轮 CI 原结果包括 Linux 1274 passed/1 skipped/1 failed、Windows 1272 passed/3 skipped/1 failed；第二轮 Linux 3.11/3.12 各为 1294 passed/1 skipped/1 failed，Windows 为 1292 passed/3 skipped/1 failed。当前本地环境无法复跑这些平台；必须重新触发平台 CI，不能把本报告的本地结果当作平台 CI 已绿。
 
 ## 6. 证据边界、未覆盖与风险
 
-- **平台**：本地结果为 Linux x86_64、Python 3.14.4。Windows 原生行为和 Linux Python 3.13 的 GitHub Actions 结果需远端复跑；两个平台失败已被隔离为测试环境问题并修正测试，但修正未在本地 Windows 上执行。
+- **平台**：本地结果为 Linux x86_64、Python 3.14.4。GitHub Actions 的 Linux Python 3.11/3.12/3.13 和 Windows 失败已在测试隔离提交中修正，但修正后的平台 CI 仍需在 `c99557d` 后重新触发；Windows 原生行为未在本地执行。
 - **Server 模式**：V1 的构造/登记测试参数化线程与 asyncio；V2 覆盖 asyncio 的 Server 生命周期、运行中全特权、控制响应和并发。M 的 S01–S13 端口专项（等待者、试绑竞争、各扩展/文件/转发的真实入口抢占）主要在 thread Server 上执行，未逐项在 asyncio 模式重复相同断言。
 - **并发与跨进程**：没有升级跨进程锁文件协议；不提供进程异常终止后的锁恢复。多个实例顺序登记/避让有覆盖，但不声明真正的跨进程同时抢锁。
 - **明确不在本项范围**：Client 的显式固定端口终态路径、B2、B3、B4 的双端复验、R6 的单笔匹配错误取消仍按原计划另行处理。继承的 Client 行为不变。
+- **Client 端口登记残留风险**：第二轮 Linux 3.12 的 `clients_port_info.log` 空文件失败，按 B1.1 范围未修改 Client 行为；测试已避免让多个 Client 持手动范围并共享该登记。若真实多 Client 并发路径仍存在相同的 Client registry 竞争，应作为独立 Client/B1 问题另行处理。
 - **S13 目标离场**：新增的“部分目标退出”用例覆盖目标在转发前已断开并被跳过；转发中途目标异常和路由恢复由 V4/V5 的既有回归覆盖，没有新增 S13 中途目标退出专项用例。
 - **平台 CI**：最终运行、人工确认和必要的合并前规则/证据复查尚未完成；本报告不声明人工总验收或合并前闸门已通过。
-- **未运行全仓 pytest**：本轮按计划重新运行 V1–V5 和 M；全仓 CI 的两个失败已定位并修正，修正后的全仓 CI 需远端重新触发。
+- **未运行全仓 pytest**：本轮按计划重新运行 V1–V5 和 M；两轮平台失败均已定位并修正，修正后的全仓 CI 需远端重新触发。
 
 ## 7. 人工闸门
 
 - 未推送、未合并、未修改 CI 或依赖。
-- 建议下一步：在 `7daa5a8` 之后重跑 GitHub Actions 的 Linux 3.13 与 Windows 3.12 全仓测试；人工审阅本报告与平台边界；按仓库合并前流程完成规则沉淀和最终确认。
+- 建议下一步：在 `c99557d` 之后重跑 GitHub Actions 的 Linux 3.11/3.12/3.13 与 Windows 全仓测试；人工审阅本报告与平台边界；按仓库合并前流程完成规则沉淀和最终确认。
 - 本报告是收口材料，不替代人工总验收，也不替未运行的平台结果背书。
