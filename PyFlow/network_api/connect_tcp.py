@@ -3169,6 +3169,9 @@ class TCP_Server_Base:  # TCP server class
         self._port_loan_condition = threading.Condition()
         self._port_loan_scope = threading.local()
         self._port_range_released = False
+        self._port_range_unregistering = False
+        self._port_range_cleanup_error = None
+        self._port_range_cleanup_attempts = 0
         self._alloc_port(port_add_step, port_range_num)
         self.server_socket = None
         self.clients = {}  # store client info
@@ -3803,20 +3806,41 @@ class TCP_Server_Base:  # TCP server class
 
         No-op unless ``is_hand_alloc_port`` is True.
         """
-        if self.is_hand_alloc_port == True:
+        if self.is_hand_alloc_port != True:
+            return
+        while True:
             with self._port_loan_condition:
                 if self._port_range_released or not self._stopped:
                     return
                 if any(port != self.port for port in self.all_allocated_ports_list):
                     return
-                self._port_range_released = True
-            while self._is_server_port_temp_info_file_locked():
-                time.sleep(0.1)
-            self._server_port_temp_info_file_lock()
+                if self._port_range_unregistering:
+                    self._port_loan_condition.wait()
+                    continue
+                self._port_range_unregistering = True
+                self._port_range_cleanup_attempts += 1
+                self._port_range_cleanup_error = None
             try:
-                self._hand_free_port()
-            finally:
-                self._server_port_temp_info_file_unlock()
+                while self._is_server_port_temp_info_file_locked():
+                    time.sleep(0.1)
+                self._server_port_temp_info_file_lock()
+                try:
+                    self._hand_free_port()
+                finally:
+                    self._server_port_temp_info_file_unlock()
+            except BaseException as exc:
+                with self._port_loan_condition:
+                    self._port_range_unregistering = False
+                    self._port_range_cleanup_error = exc
+                    self._port_loan_condition.notify_all()
+                raise
+            else:
+                with self._port_loan_condition:
+                    self._port_range_released = True
+                    self._port_range_unregistering = False
+                    self._port_range_cleanup_error = None
+                    self._port_loan_condition.notify_all()
+                return
 
     def _server_port_temp_info_file_lock(self):
         """Create the lock file that reserves the server port range for this process."""
@@ -8918,7 +8942,17 @@ class TCP_Server_Base:  # TCP server class
         worker. A handler that never returns can block an external stop indefinitely.
         Safe to call more than once.
         """
+        with self._port_loan_condition:
+            cleanup_attempts = self._port_range_cleanup_attempts
         self._custom_executor.close(self._retire_server, self._flush_record_stores)
+        with self._port_loan_condition:
+            cleanup_error = self._port_range_cleanup_error
+            attempted = self._port_range_cleanup_attempts != cleanup_attempts
+            needs_cleanup = self._stopped and not self._port_range_released
+        if cleanup_error is not None and attempted:
+            raise cleanup_error
+        if needs_cleanup:
+            self._free_port()
 
     def _retire_server(self):
         with self.client_lock:
@@ -8950,7 +8984,13 @@ class TCP_Server_Base:  # TCP server class
             self._transfer_handshakes._close_socket(listener)
             self._log("server stopped")
         self._wake_async_accept_loop()
-        self._free_port()
+        try:
+            self._free_port()
+        except Exception:
+            # Keep the failed unregister retryable without teaching the shared
+            # executor a terminal retirement error; stop() reports it.
+            self._log("could not release server port range")
+            self._log_exc()
         # in-flight transfers die with the server: persist them for the next run
         self._persist_transfer_progress()
 
