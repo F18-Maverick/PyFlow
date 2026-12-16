@@ -4743,20 +4743,40 @@ class TCP_Server_Base:  # TCP server class
     def create_temporary_server(self, handler, port=None, max_connections=1):
         """Start a temporary listener for a side channel (not the main protocol).
 
+        If ``port`` is omitted or None, `palloc` chooses it: automatic mode binds
+        port 0, while manual mode borrows a real loan and reborrows in the same
+        registration if the actual bind loses a race. Explicit 0 and nonzero
+        ports never borrow or return a loan, even when the number is already
+        borrowed by the caller. A manually borrowed listener uses the exclusive
+        local-binding rules (no ``SO_REUSEADDR``) and owns its loan until the
+        listener thread closes the socket and returns it once on normal or
+        abnormal exit. Socket-creation, bind, listen and thread-start failures
+        close the socket and return the loan still held. The returned port is
+        the actual listening port, including an OS-assigned port and a manual
+        replacement.
+
         Args:
             handler (callable): ``handler(client_socket, address)`` started in its
                 own thread for every accepted connection.
             port (int | None): Port to bind; None allocates one with `palloc`.
+                Explicit 0 and nonzero values are fixed, even if the caller
+                currently holds that number as a manual loan.
             max_connections (int): Listen backlog. Defaults to 1.
 
         Returns:
             tuple: ``(bound_port, thread, stop_event)`` with the actual listening
-                port, including an OS-assigned port. Setting ``stop_event`` ends the
-                loop, which closes the socket and frees the port.
+                port, the listener thread and an event that requests the loop to
+                stop. Setting the event does not synchronously close the socket;
+                join the thread and verify the port can be bound and the loan
+                record before reusing the number.
 
         Raises:
             RuntimeError: If the server has stopped, including with an explicit
-                port, or if ``port`` is None and no port can be allocated.
+                port, or if a borrow is cancelled or no port can be allocated.
+            PermissionError: If manual allocation has no unprivileged data
+                candidate left.
+            OSError: If the listener socket cannot be created or bound, or its
+                listen call fails.
         """
         with self._port_loan_condition:
             stopped = self._stopped

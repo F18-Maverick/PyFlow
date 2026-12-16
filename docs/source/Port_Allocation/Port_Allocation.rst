@@ -463,6 +463,28 @@ borrowing it from the server registry, PyFlow treats it as a fixed port. Your
 extension remains responsible for returning it to that pool; the socket does not
 return that number.
 
+**Temporary listeners and their loans**
+
+``server.create_temporary_server(handler, port=None, max_connections=1)``
+reserves the listening port that its listener thread owns. Only an omitted or
+``None`` port calls ``palloc()``: manual mode borrows a real loan and automatic
+mode binds port ``0``. Explicit ``0`` and nonzero ports never borrow or return a
+loan, even when the number is already borrowed by the caller; that caller
+remains responsible for its own loan. The returned port is the actual listening
+port, including an OS-assigned port and a replacement obtained by a manual
+reborrow in the same registration.
+
+A manually borrowed listener uses the exclusive local-binding rules (it does
+not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes
+the socket and returns it exactly once on normal or abnormal exit. Socket
+creation, bind, listen or thread-start failures, and a stop before delivery,
+close the socket and return the loan still held. Setting ``stop_event`` only
+requests exit: join the thread and verify the port can be bound and the loan
+record before reusing the number. A delivered listener is not closed by the
+server's ``stop()``; the holder stops it with the event. An explicit caller loan
+remains with the caller when the listener exits. A cancelled borrow raises
+``RuntimeError``; a manual permission failure propagates from ``palloc``.
+
 ### Client‑Side Port Allocation APIs
 
 For extension socket I/O, prefer :ref:`client-create-bound-socket`: the client

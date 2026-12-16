@@ -922,6 +922,51 @@ msgid ""
 msgstr ""
 "``create_bound_socket()``"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:466
+#: e0ce36d8ddf6443aa3ff8f31bf82f487
+msgid ""
+"**Temporary listeners and their loans**"
+msgstr ""
+"**临时监听器及其借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:468
+#: bc24f3b65aee4a928a4a18c50c3c2688
+msgid ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"reserves the listening port that its listener thread owns. Only an omitted "
+"or ``None`` port calls ``palloc()``: manual mode borrows a real loan and "
+"automatic mode binds port ``0``. Explicit ``0`` and nonzero ports never "
+"borrow or return a loan, even when the number is already borrowed by the "
+"caller; that caller remains responsible for its own loan. The returned port "
+"is the actual listening port, including an OS-assigned port and a "
+"replacement obtained by a manual reborrow in the same registration."
+msgstr ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"会保留由其监听线程持有的监听端口。只有省略 ``port`` 或传入 ``None`` 时才调用 "
+"``palloc()``：手动模式借出真实借用，自动模式绑定端口 ``0``。显式 ``0`` "
+"和非零端口从不借出或归还借用，即使该号码已被调用者借出；调用者仍需自行负责该借用。返回的端口是实际监听端口，包括操作系统分配的端口以及在同一登记内手动重借得到的替换端口。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:477
+#: 307a4ef39071411d9d70ca46bc8a7891
+msgid ""
+"A manually borrowed listener uses the exclusive local-binding rules (it does "
+"not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes "
+"the socket and returns it exactly once on normal or abnormal exit. Socket "
+"creation, bind, listen or thread-start failures, and a stop before delivery, "
+"close the socket and return the loan still held. Setting ``stop_event`` only "
+"requests exit: join the thread and verify the port can be bound and the loan "
+"record before reusing the number. A delivered listener is not closed by the "
+"server's ``stop()``; the holder stops it with the event. An explicit caller "
+"loan remains with the caller when the listener exits. A cancelled borrow "
+"raises ``RuntimeError``; a manual permission failure propagates from "
+"``palloc``."
+msgstr ""
+"手动借出的监听器使用独占本地绑定规则（不设置 ``SO_REUSEADDR``），并持有其借用，直到监听线程关闭 socket "
+"并在正常或异常退出时恰好归还一次。socket 创建、绑定、监听或线程启动失败，以及交付前停止，都会关闭 socket 并归还仍持有的借用。设置 "
+"``stop_event`` 只是请求退出：请等待线程结束，确认端口可重新绑定且借用记录已更新后再复用该号码。已交付的监听器不会因服务器的 "
+"``stop()`` 而关闭；持有者通过事件停止它。显式调用者借用会在监听器退出后仍归调用者所有。取消的借用会抛出 "
+"``RuntimeError``；手动权限失败会从 ``palloc`` 传播。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

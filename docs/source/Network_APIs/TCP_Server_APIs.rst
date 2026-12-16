@@ -947,10 +947,25 @@ are defined as:
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None)
 
 ``create_temporary_server`` returns ``(port, thread, stop_event)``: the actual
-listening port, the accept-loop thread and an event that stops the loop and
-frees the port. Passing ``port=None`` uses ``palloc()`` and raises ``RuntimeError``
-if no port can be allocated. If the bind port is ``0`` (explicitly or via
-``palloc()``), the returned port is the nonzero port chosen by the OS.
+listening port, the accept-loop thread and an event that requests the loop to
+stop. Setting the event does not synchronously close the socket; join the
+thread and verify the port can be bound and the loan record before reusing the
+number. Passing ``port=None`` (or omitting it) uses ``palloc()`` and raises
+``RuntimeError`` if no port can be allocated. If the bind port is ``0``
+(explicitly or via ``palloc()``), the returned port is the nonzero port chosen
+by the OS.
+
+Only an omitted or ``None`` port can borrow a manual loan. Explicit ``0`` and
+nonzero ports never borrow or return a loan, even when the number is already
+borrowed by the caller; that caller remains responsible for its own loan. A
+manually borrowed listener uses the exclusive local-binding rules (no
+``SO_REUSEADDR``), reborrows in the same registration if the actual bind loses
+a race, and owns its loan until the listener thread closes the socket and
+returns it once on normal or abnormal exit. Socket-creation, bind, listen and
+thread-start failures close the socket and return the loan still held. The
+returned port is the actual listening port, including an OS-assigned port or a
+manual replacement. A cancelled borrow raises ``RuntimeError``; a manual
+permission failure propagates from ``palloc``.
 
 ``create_temporary_client`` returns ``(client_socket, thread, stop_event)``:
 the connected socket, the receiver thread and an event whose ``set()`` ends
