@@ -842,11 +842,83 @@ def test_crypto_push_preserves_os_and_fixed_port(make_server, monkeypatch, port)
     monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
     monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
     monkeypatch.setattr(
-        server, "file_transfer_mode", lambda *args, **kwargs: calls.append(("transfer", args[3]))
+        server,
+        "file_transfer_mode",
+        lambda *args, **kwargs: calls.append(("transfer", args[3])) or True,
     )
     monkeypatch.setattr(server, "pfree", lambda value: calls.append(("pfree", value)))
     assert server._crypto_push_pub_to_client(object(), ("127.0.0.1", 50000)) is True
     assert calls == [("transfer", port), ("pfree", port)]
+
+
+def test_crypto_push_returns_false_when_transfer_fails(make_server, monkeypatch):
+    server = make_server(35509)
+    handshakes = []
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    monkeypatch.setattr(server, "file_transfer_mode", lambda *args, **kwargs: False)
+    client_socket = object()
+    assert server._crypto_push_pub_to_client(
+        client_socket, ("127.0.0.1", 50000)
+    ) is False
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert client_socket not in server._crypto_push_active
+    control, fid = handshakes[0]["key"]
+    assert server._transfer_handshakes.pending(control, fid) is None
+    assert server._transfer_handshakes.occupied(control, fid) is False
+
+
+@pytest.mark.parametrize("failure", ["stop", "permission"])
+def test_crypto_push_reports_failure_after_borrow(make_server, monkeypatch, failure):
+    server = make_server(35509)
+    handshakes = []
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    floor = [1024]
+    real_mode = server.file_transfer_mode
+    monkeypatch.setattr(
+        connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+    )
+    monkeypatch.setattr(connect_tcp_module.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(server, "send_message", lambda *args, **kwargs: True)
+    monkeypatch.setattr(server._transfer_handshakes, "wait", _port_wait(handshakes))
+    client_socket, control_peer = socket.socketpair()
+
+    def failing_mode(*args, **kwargs):
+        if failure == "stop":
+            server.stop()
+        else:
+            floor[0] = 65535
+        return real_mode(*args, **kwargs)
+
+    monkeypatch.setattr(server, "file_transfer_mode", failing_mode)
+    try:
+        assert server._crypto_push_pub_to_client(
+            client_socket, ("127.0.0.1", 50000)
+        ) is False
+        client_socket.sendall(b"control")
+        assert control_peer.recv(7) == b"control"
+        control_peer.sendall(b"still")
+        assert client_socket.recv(5) == b"still"
+    finally:
+        floor[0] = 1024
+        client_socket.close()
+        control_peer.close()
+    assert len(borrowed) == 1
+    port, loan = borrowed[0]
+    assert loan.port is None
+    assert released == [port]
+    assert server.all_allocated_ports_list == [server.port]
+    assert client_socket not in server._crypto_push_active
+    control, fid = handshakes[0]["key"]
+    assert server._transfer_handshakes.pending(control, fid) is None
+    assert server._transfer_handshakes.occupied(control, fid) is False
 
 
 @pytest.mark.parametrize("failure", ["cancelled", "permission"])
@@ -1067,7 +1139,7 @@ def test_crypto_push_fixed_hook_keeps_unrelated_real_loan(make_server, monkeypat
         monkeypatch.setattr(
             server,
             "file_transfer_mode",
-            lambda *args, **kwargs: calls.append(args),
+            lambda *args, **kwargs: calls.append(args) or True,
         )
         assert server._crypto_push_pub_to_client(
             object(), ("127.0.0.1", 50000)
