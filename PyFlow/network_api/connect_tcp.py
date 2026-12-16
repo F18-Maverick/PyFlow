@@ -4091,6 +4091,27 @@ class TCP_Server_Base:  # TCP server class
         if stopped:
             self._free_port()
 
+    def _borrow_transfer_port(self):
+        """Borrow one transfer source port and publish its handoff."""
+        loan = _ServerPortLoan(self)
+        port = loan.acquire()
+        if port is not None:
+            loan.previous_binding = getattr(self._port_loan_scope, "binding", None)
+            self._port_loan_scope.binding = loan
+        return port, loan
+
+    def _restore_transfer_binding(self, loan):
+        """Restore the enclosing transfer binding, if any."""
+        self._port_loan_scope.binding = loan.previous_binding
+
+    def _take_bind_loan(self, port):
+        """Take the transfer binding for the actual bind before data I/O."""
+        loan = getattr(self._port_loan_scope, "binding", None)
+        if loan is not None and loan.port == port:
+            self._port_loan_scope.binding = None
+            return loan
+        return None
+
     def create_bound_socket(self):
         """Open a bound IPv4 TCP socket for an extension on this server.
 
@@ -5611,13 +5632,14 @@ class TCP_Server_Base:  # TCP server class
                     return False
                 _, _, file_server_port, _stamp = result
                 try:
-                    file_transfer_client_port = self.palloc()
+                    file_transfer_client_port, loan = self._borrow_transfer_port()
                 except PermissionError:
                     self._log("crypto: no permitted local port for public key push")
                     return False
                 if file_transfer_client_port is None:
                     self._log("crypto: no local port for public key push")
                     return False
+                manual = loan.port is not None
                 try:
                     self.file_transfer_mode(  # public-key bytes always travel plaintext
                         self.crypto.pub_path,
@@ -5628,7 +5650,11 @@ class TCP_Server_Base:  # TCP server class
                         crypto="plain",
                     )
                 finally:
-                    self.pfree(file_transfer_client_port)
+                    self._restore_transfer_binding(loan)
+                    if manual:
+                        loan.release()
+                    else:
+                        self.pfree(file_transfer_client_port)
         except Exception:
             self._log_exc()
             return False
@@ -7183,13 +7209,14 @@ class TCP_Server_Base:  # TCP server class
                     return False
                 _, _, file_server_port, stamp = result
                 try:
-                    file_transfer_client_port = self.palloc()
+                    file_transfer_client_port, loan = self._borrow_transfer_port()
                 except PermissionError:
                     self._log("file sending stopped: no permitted local port")
                     return False
                 if file_transfer_client_port is None:
                     self._log("file sending cancelled: no local port")
                     return False
+                manual = loan.port is not None
                 try:
                     self.file_transfer_mode(
                         filename, client_address, file_server_port, file_transfer_client_port,
@@ -7197,7 +7224,11 @@ class TCP_Server_Base:  # TCP server class
                         peer=client_ip,
                     )
                 finally:
-                    self.pfree(file_transfer_client_port)
+                    self._restore_transfer_binding(loan)
+                    if manual:
+                        loan.release()
+                    else:
+                        self.pfree(file_transfer_client_port)
         except IndexError:
             self._log("invalid command, please use '/file <filename>'")
             self._log_exc()
@@ -7240,6 +7271,7 @@ class TCP_Server_Base:  # TCP server class
         client_file_socket = None
         reset_time = 0
         control = None
+        loan = self._take_bind_loan(client_port)
 
         def close_socket():
             """Handle the operation."""
@@ -7253,19 +7285,28 @@ class TCP_Server_Base:  # TCP server class
         while True:
             try:
                 client_file_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                if loan is not None:
+                    try:
+                        if loan.bind(client_file_socket) is None:
+                            return False
+                    except Exception as e:
+                        self._log(f"file transfer connection error: {e}")
+                        self._log_exc()
+                        return False
                 if not self._transfer_handshakes.track_socket(control_socket, client_file_socket):
                     return False
                 control = _bind_transfer_control(
                     self, fid, control_socket, client_file_socket, trans_type, 0
                 )
-                client_file_socket.bind((self.host, client_port))
+                if loan is None:
+                    client_file_socket.bind((self.host, client_port))
                 client_file_socket.connect((server_address, server_port))
                 break
             except Exception as e:
                 self._transfer_handshakes.release_socket(control_socket, client_file_socket)
                 client_file_socket.close()
                 self._transfer_controls.release_owner(client_file_socket)
-                if _should_fallback_local_port(client_port, e):
+                if loan is None and _should_fallback_local_port(client_port, e):
                     self._log(
                         f"file transfer source port {client_port} is not available ({e}); "
                         "retrying from an OS-assigned port"
@@ -7547,13 +7588,14 @@ class TCP_Server_Base:  # TCP server class
                     return
                 _, _, port, stamp = result
                 try:
-                    client_port = self.palloc()
+                    client_port, loan = self._borrow_transfer_port()
                 except PermissionError:
                     self._log(f"resume: {peer_addr} has no permitted local port")
                     return
                 if client_port is None:
                     self._log(f"resume: {peer_addr} cancelled without a local port")
                     return
+                manual = loan.port is not None
                 try:
                     self.file_transfer_mode(
                         entry[3], peer_addr[0], port, client_port,
@@ -7561,7 +7603,11 @@ class TCP_Server_Base:  # TCP server class
                         peer=peer_addr, resume_offset=offset,
                     )
                 finally:
-                    self.pfree(client_port)
+                    self._restore_transfer_binding(loan)
+                    if manual:
+                        loan.release()
+                    else:
+                        self.pfree(client_port)
 
         return _start_resume_send(self, key, peer_addr, send, control_socket=control_socket)
 
@@ -8786,6 +8832,7 @@ class _ServerPortLoan:
         self.server = server
         self.port = None
         self.contested = set()
+        self.previous_binding = None
 
     def acquire(self):
         # Only the allocator's ledger insertion confers ownership. A hook that
