@@ -8174,6 +8174,8 @@ class TCP_Server_Base:  # TCP server class
             self._persist_transfer_progress()
         target_conns = []
         up_sock = up_client = None
+        up_loan = None
+        manual_up = False
         sport = None
         allocated_sport = None
         target_handshakes = relay["handshakes"]
@@ -8279,9 +8281,8 @@ class TCP_Server_Base:  # TCP server class
             up_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             if not own(forwarder_sock, up_sock):
                 return
-            up_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                allocated_sport = self.palloc()
+                allocated_sport, up_loan = self._borrow_transfer_port()
             except PermissionError:
                 self._log(f"forward: relay {fid} stopped: no permitted local port")
                 fail("relay stopped: no local port permission")
@@ -8290,12 +8291,23 @@ class TCP_Server_Base:  # TCP server class
                 self._log(f"forward: relay {fid} cancelled without a local port")
                 fail("relay cancelled: no local port")
                 return
-            sport = _bind_local_port_with_fallback(
-                up_sock,
-                (self.host, allocated_sport),
-                self._log,
-                "forward listener",
-            )
+            manual_up = up_loan.port is not None
+            if manual_up:
+                self._take_bind_loan(allocated_sport)
+                self._restore_transfer_binding(up_loan)
+                if up_loan.bind(up_sock) is None:
+                    self._log(f"forward: relay {fid} cancelled while binding its listener")
+                    fail("relay cancelled: no local port")
+                    return
+                sport = up_sock.getsockname()[1]
+            else:
+                up_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sport = _bind_local_port_with_fallback(
+                    up_sock,
+                    (self.host, allocated_sport),
+                    self._log,
+                    "forward listener",
+                )
             up_stamp = self._crypto_transfer_stamp(forwarder_sock)
             up_sock.listen(1)
             # coordination line: always plaintext, so it also reaches a peer
@@ -8332,7 +8344,9 @@ class TCP_Server_Base:  # TCP server class
                 if transfer_socket is not None:
                     self._crypto_drop_channel(transfer_socket)
                     transfer_socket.close()
-            if allocated_sport is not None:
+            if manual_up:
+                up_loan.release()
+            elif allocated_sport is not None:
                 self.pfree(allocated_sport)
             for handshake in target_handshakes.values():
                 self._transfer_handshakes.cancel(handshake)
