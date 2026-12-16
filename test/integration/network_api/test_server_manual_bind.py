@@ -117,6 +117,70 @@ def _run_manual_task_with_deadline(server, operation, timeout=10.0):
     return outcome.get("result")
 
 
+class _PublishBarrierCondition(threading.Condition):
+    def __init__(self, original, creator_ref, enabled, reached, release):
+        super().__init__(original._lock)
+        self._creator_ref = creator_ref
+        self._enabled = enabled
+        self._reached = reached
+        self._release = release
+
+    def __exit__(self, *args):
+        result = super().__exit__(*args)
+        if self._enabled[0] and threading.current_thread() is self._creator_ref[0]:
+            self._reached.set()
+            assert self._release.wait(5.0)
+        return result
+
+
+def _pause_temporary_creation(
+    server, monkeypatch, operation, *, target_name, phase
+):
+    reached = threading.Event()
+    release = threading.Event()
+    enabled = [False]
+    creator_ref = [None]
+    worker_threads = []
+    if phase == "after_publish":
+        barrier = _PublishBarrierCondition(
+            server._port_loan_condition, creator_ref, enabled, reached, release
+        )
+        monkeypatch.setattr(server, "_port_loan_condition", barrier)
+    real_start = threading.Thread.start
+
+    def start(thread):
+        target = getattr(thread, "_target", None)
+        if getattr(target, "__name__", "") == target_name:
+            worker_threads.append(thread)
+            if phase == "before_start":
+                reached.set()
+                assert release.wait(5.0)
+                real_start(thread)
+            elif phase == "after_start":
+                real_start(thread)
+                reached.set()
+                assert release.wait(5.0)
+            else:
+                real_start(thread)
+                enabled[0] = True
+        else:
+            real_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    outcome = {}
+
+    def create():
+        try:
+            outcome["value"] = operation()
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    creator = threading.Thread(target=create, daemon=True)
+    creator_ref[0] = creator
+    creator.start()
+    return creator, reached, release, worker_threads, outcome
+
+
 def _loopback_listener():
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -444,9 +508,11 @@ def _assert_receive_announcements(server, announcements, accepted):
     return announced
 
 
-def _assert_port_rebindable(server, port):
+def _assert_port_rebindable(server, port, *, reuse=False):
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        if reuse:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((server.host, port))
     finally:
         probe.close()
@@ -2224,6 +2290,146 @@ def test_temporary_server_manual_listener_uses_exclusive_bind(
         stop.set()
         thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("phase", ["before_start", "after_start"])
+@pytest.mark.parametrize("manual", [False, True], ids=["auto", "manual"])
+def test_temporary_server_stop_before_publish_abandons_listener(
+    make_server, monkeypatch, phase, manual
+):
+    server = make_server(_free_manual_range_base(), is_hand_alloc_port=manual)
+    called = threading.Event()
+
+    def handler(conn, _addr):
+        called.set()
+        conn.close()
+
+    fixed_port = free_port()
+    while fixed_port == server.port:
+        fixed_port = free_port()
+    creator, reached, release, workers, outcome = _pause_temporary_creation(
+        server,
+        monkeypatch,
+        lambda: server.create_temporary_server(handler, port=fixed_port),
+        target_name="server_loop",
+        phase=phase,
+    )
+    client = None
+    try:
+        assert reached.wait(5.0)
+        client = socket.create_connection((server.host, fixed_port), timeout=2.0)
+        server.stop()
+        release.set()
+        creator.join(timeout=5.0)
+        assert not creator.is_alive()
+        assert isinstance(outcome.get("error"), RuntimeError), outcome
+        assert not called.is_set()
+        assert not called.wait(0.2)
+        assert workers and not workers[0].is_alive()
+        client.close()
+        client = None
+        _assert_port_rebindable(server, fixed_port)
+        assert server.all_allocated_ports_list == [server.port]
+    finally:
+        if client is not None:
+            client.close()
+        release.set()
+        creator.join(timeout=5.0)
+        server.stop()
+
+
+@pytest.mark.parametrize("phase", ["before_start", "after_start"])
+@pytest.mark.parametrize("pass_none", [False, True], ids=["omitted", "none"])
+def test_temporary_server_stop_before_publish_returns_manual_loan(
+    make_server, monkeypatch, phase, pass_none
+):
+    server = make_server(_free_manual_range_base())
+
+    def operation():
+        if pass_none:
+            return server.create_temporary_server(lambda *args: None, port=None)
+        return server.create_temporary_server(lambda *args: None)
+
+    creator, reached, release, workers, outcome = _pause_temporary_creation(
+        server,
+        monkeypatch,
+        operation,
+        target_name="server_loop",
+        phase=phase,
+    )
+    try:
+        assert reached.wait(5.0)
+        server.stop()
+        release.set()
+        creator.join(timeout=5.0)
+        assert not creator.is_alive()
+        assert isinstance(outcome.get("error"), RuntimeError), outcome
+        assert workers and not workers[0].is_alive()
+        assert server.all_allocated_ports_list == [server.port]
+        assert not Path(server.port_temp_info_path).exists()
+    finally:
+        release.set()
+        creator.join(timeout=5.0)
+        server.stop()
+
+
+@pytest.mark.parametrize("manual", [False, True], ids=["auto", "manual"])
+def test_temporary_server_published_before_return_survives_stop(
+    make_server, monkeypatch, manual
+):
+    server = make_server(_free_manual_range_base(), is_hand_alloc_port=manual)
+    calls = []
+
+    def handler(conn, _addr):
+        calls.append(conn.getsockname()[1])
+        conn.close()
+
+    fixed_port = free_port()
+    while fixed_port == server.port:
+        fixed_port = free_port()
+    creator, reached, release, workers, outcome = _pause_temporary_creation(
+        server,
+        monkeypatch,
+        lambda: server.create_temporary_server(handler, port=fixed_port),
+        target_name="server_loop",
+        phase="after_publish",
+    )
+    first = second = result = None
+    try:
+        assert reached.wait(5.0)
+        assert creator.is_alive()
+        first = socket.create_connection((server.host, fixed_port), timeout=2.0)
+        assert wait_until(lambda: len(calls) == 1, timeout=2.0)
+        assert creator.is_alive()
+        server.stop()
+        second = socket.create_connection((server.host, fixed_port), timeout=2.0)
+        assert wait_until(lambda: len(calls) == 2, timeout=2.0)
+        assert creator.is_alive()
+        release.set()
+        creator.join(timeout=5.0)
+        assert not creator.is_alive()
+        assert "error" not in outcome, outcome
+        result = outcome["value"]
+        port, worker, stop = result
+        assert port == fixed_port
+        assert workers and workers[0] is worker
+        stop.set()
+        worker.join(timeout=5.0)
+        assert not worker.is_alive()
+        _assert_port_rebindable(server, fixed_port, reuse=True)
+        assert server.all_allocated_ports_list == [server.port]
+    finally:
+        release.set()
+        creator.join(timeout=5.0)
+        if first is not None:
+            first.close()
+        if second is not None:
+            second.close()
+        if result is not None:
+            _port, worker, stop = result
+            stop.set()
+            worker.join(timeout=5.0)
+        server.stop()
 
 
 @pytest.mark.parametrize("pass_none", [False, True], ids=["omitted", "none"])
