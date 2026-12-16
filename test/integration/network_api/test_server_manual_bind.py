@@ -4106,6 +4106,14 @@ def test_file_outbound_manual_stop_during_retry_releases_loan(
     monkeypatch.setattr(socket.socket, "connect", stopping_connect)
     monkeypatch.setattr(connect_tcp_module.time, "sleep", lambda _seconds: None)
     client_port, loan = server._borrow_transfer_port()
+    bind_attempts = []
+    real_bind = socket.socket.bind
+
+    def counted_bind(sock, address, *args, **kwargs):
+        bind_attempts.append((address[1], server._stopped))
+        return real_bind(sock, address, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "bind", counted_bind)
     try:
         assert (
             server.file_transfer_mode(
@@ -4114,6 +4122,12 @@ def test_file_outbound_manual_stop_during_retry_releases_loan(
             is False
         )
         assert len(attempts) == 2
+        assert len(bind_attempts) == 2
+        assert [port for port, _was_stopped in bind_attempts] == [
+            client_port,
+            client_port,
+        ]
+        assert all(not was_stopped for _port, was_stopped in bind_attempts)
         assert loan.port is None
         assert server._stopped
         assert released == [client_port]
