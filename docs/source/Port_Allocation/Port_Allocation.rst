@@ -471,7 +471,11 @@ cleans up the socket and loan and propagates the original error.
 If you override ``palloc()`` to supply a fixed number from your own pool without
 borrowing it from the server registry, PyFlow treats it as a fixed port. Your
 extension remains responsible for returning it to that pool; the socket does not
-return that number.
+return that number. A stopped server rejects ``create_bound_socket()`` before
+this hook is called. The hook return and the pre-bind state are checked again;
+if ``stop()`` wins before the actual bind, the current candidate is cleaned up
+and creation raises ``RuntimeError`` without binding. A stop after the bind
+still fails delivery, closes the socket and returns its real loan once.
 
 **Temporary listeners and their loans**
 

@@ -63,3 +63,7 @@ Automatic migration for a manual server now moves the main listening port to the
 ## Temporary clients are delivered only after publication (F2b)
 
 `create_temporary_client()` now starts its receiver behind the Server stop state and publishes successful delivery only after the receiver thread starts. The `on_data` callback cannot run before publication. If `stop()` wins before publication, creation raises `RuntimeError`, the receiver exits, and the connected socket and its real manual loan are released once; no successful tuple is returned. If publication wins, the connected socket remains usable through a later `Server.stop()` even when stop occurs before the creation call returns, and its holder controls reads, writes and the final close. The existing port-allocation, connect, receiver-start failure, event-stop and loan-ownership rules remain unchanged.
+
+## Bound sockets reject stopped servers before custom hooks (F3a)
+
+`create_bound_socket()` now checks the Server terminal state before calling `palloc()`, again after the hook returns, before the actual bind, and before delivering the socket. A stopped Server therefore raises `RuntimeError` even when a custom `palloc()` hook would return an occupied fixed port; neither the hook nor a bind call runs. A stop during the hook or during setup cleans up only the current candidate and does not deliver a socket. A stop after the actual bind fails delivery, closes the socket and returns its real manual loan once. Automatic mode and already delivered bound sockets keep their existing behavior.

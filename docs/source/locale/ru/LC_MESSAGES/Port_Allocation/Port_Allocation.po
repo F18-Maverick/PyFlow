@@ -1109,18 +1109,28 @@ msgstr ""
 "во время настройки; ошибка привязки, не связанная с конфликтом, очищает "
 "сокет и заём и передаёт исходную ошибку."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:461
-#: 245ed05ef4ea4bb5a38c387210d38f8e
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: 85dcfe79a8bd4aa0bb1e63c4a902a366
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
 "port. Your extension remains responsible for returning it to that pool; the "
-"socket does not return that number."
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once."
 msgstr ""
 "Если вы переопределяете ``palloc()``, чтобы предоставлять фиксированный "
 "номер из своего пула без займа из реестра сервера, PyFlow считает его "
 "фиксированным портом. Ответственность за его возврат в пул остаётся на "
-"расширении; сокет этот номер не возвращает."
+"расширении; сокет этот номер не возвращает. Остановленный сервер отклоняет "
+"``create_bound_socket()`` до вызова этого хука. Результат хука и состояние "
+"перед привязкой проверяются повторно; если ``stop()`` побеждает до "
+"фактической привязки, текущий кандидат очищается, а создание выбрасывает "
+"``RuntimeError`` без привязки. Остановка после привязки всё равно отменяет "
+"передачу, закрывает сокет и возвращает реальный заём один раз."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510

@@ -918,16 +918,24 @@ msgstr ""
 "及其最後一個流關閉時歸還。如果伺服器已停止或在設定期間停止，建立會拋出 ``RuntimeError``；非衝突綁定錯誤會清理 socket "
 "與借用，並傳播原始錯誤。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:461
-#: 245ed05ef4ea4bb5a38c387210d38f8e
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: 85dcfe79a8bd4aa0bb1e63c4a902a366
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
 "port. Your extension remains responsible for returning it to that pool; the "
-"socket does not return that number."
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once."
 msgstr ""
 "如果你重寫 ``palloc()``，從自己的池中提供固定號碼而不從伺服器登記中借用，PyFlow 會將其視為固定埠。你的擴充仍需負責將其歸還到該池；該 "
-"socket 不會歸還這個號碼。"
+"socket 不會歸還這個號碼。已停止的伺服器會在呼叫此鉤子之前拒絕 "
+"``create_bound_socket()``。鉤子傳回值與綁定前狀態會再次檢查；如果 ``stop()`` "
+"在實際綁定前勝出，目前候選會被清理，建立不會綁定並拋出 ``RuntimeError``。綁定後停止仍會導致交付失敗，關閉 socket "
+"並歸還一次真實借用。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510

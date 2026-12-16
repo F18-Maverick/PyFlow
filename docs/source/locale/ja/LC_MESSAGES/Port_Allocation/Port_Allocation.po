@@ -957,16 +957,24 @@ msgstr ""
 "によって閉じられません。保持者が閉じ、ソケットと最後のストリームが閉じたときに手動借用が返却されます。サーバーがすでに停止しているか、セットアップ中に停止した場合、作成は "
 "``RuntimeError`` を発生させます。非競合のバインドエラーはソケットと借用をクリーンアップし、元のエラーを伝播します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:461
-#: 245ed05ef4ea4bb5a38c387210d38f8e
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: 85dcfe79a8bd4aa0bb1e63c4a902a366
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
 "port. Your extension remains responsible for returning it to that pool; the "
-"socket does not return that number."
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once."
 msgstr ""
 "``palloc()`` を上書きして、サーバー登録から借用せずに固定番号を自分のプールから返す場合、PyFlow "
-"はそれを固定ポートとして扱います。その番号をプールに返す責任は拡張側に残ります。ソケットはその番号を返却しません。"
+"はそれを固定ポートとして扱います。その番号をプールに返す責任は拡張側に残ります。ソケットはその番号を返却しません。停止したサーバーは、このフックが呼ばれる前に "
+"``create_bound_socket()`` を拒否します。フックの戻り値とバインド前の状態は再度検査されます。実際のバインド前に "
+"``stop()`` が勝った場合、現在の候補はクリーンアップされ、作成はバインドせずに ``RuntimeError`` "
+"を発生させます。バインド後に停止した場合も交付には失敗し、ソケットを閉じて実際の借用を 1 回返却します。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510

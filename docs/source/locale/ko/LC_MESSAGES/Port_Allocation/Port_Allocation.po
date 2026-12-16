@@ -964,16 +964,24 @@ msgstr ""
 "설정 중에 중지되면 생성이 ``RuntimeError``를 발생시킵니다. 비충돌 바인딩 오류는 소켓과 대출을 정리하고 원래 오류를 "
 "전파합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:461
-#: 245ed05ef4ea4bb5a38c387210d38f8e
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: 85dcfe79a8bd4aa0bb1e63c4a902a366
 msgid ""
 "If you override ``palloc()`` to supply a fixed number from your own pool "
 "without borrowing it from the server registry, PyFlow treats it as a fixed "
 "port. Your extension remains responsible for returning it to that pool; the "
-"socket does not return that number."
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once."
 msgstr ""
 "서버 등록에서 대출하지 않고 자체 풀의 고정 번호를 제공하도록 ``palloc()``을 재정의하면 PyFlow는 이를 고정 포트로 "
-"처리합니다. 해당 번호를 풀로 반환할 책임은 여전히 확장에 있습니다. 소켓은 그 번호를 반환하지 않습니다."
+"처리합니다. 해당 번호를 풀로 반환할 책임은 여전히 확장에 있습니다. 소켓은 그 번호를 반환하지 않습니다. 중지된 서버는 이 훅이 "
+"호출되기 전에 ``create_bound_socket()``을 거부합니다. 훅 반환과 바인딩 전 상태를 다시 확인합니다. 실제 바인딩 "
+"전에 ``stop()``이 이기면 현재 후보는 정리되고 생성은 바인딩하지 않고 ``RuntimeError``를 발생시킵니다. 바인딩 후 "
+"중지되면 전달이 실패하고 소켓을 닫고 실제 대출을 한 번 반환합니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:505
 #: ../../source/Port_Allocation/Port_Allocation.rst:510
