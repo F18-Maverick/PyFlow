@@ -4762,43 +4762,49 @@ class TCP_Server_Base:  # TCP server class
             stopped = self._stopped
         if stopped:
             raise RuntimeError("Server has stopped")
-        borrowed = port is None
+        loan = _ServerPortLoan(self)
         if port is None:
-            port = self.palloc()
+            port = loan.acquire()
             if port is None:
                 raise RuntimeError("No available port for temporary server")
-        server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server_socket.bind((self.host, port))
-        server_socket.listen(max_connections)
-        bound_port = server_socket.getsockname()[1]
-        with self._port_loan_condition:
-            stopped = self._stopped
-        if stopped:
-            server_socket.close()
-            if borrowed:
-                self.pfree(port)
-            raise RuntimeError("Server has stopped")
+        server_socket = None
         stop_event = threading.Event()
 
         def server_loop():
             """Handle the operation."""
-            while not stop_event.is_set():
-                try:
-                    server_socket.settimeout(1.0)
-                    client_sock, addr = server_socket.accept()
-                    threading.Thread(target=handler, args=(client_sock, addr), daemon=True).start()
-                except socket.timeout:
-                    continue
-                except Exception as e:
-                    if not stop_event.is_set():
-                        self._log(f"Temporary server error: {e}")
-                    break
-            server_socket.close()
-            self.pfree(port)
+            try:
+                while not stop_event.is_set():
+                    try:
+                        server_socket.settimeout(1.0)
+                        client_sock, addr = server_socket.accept()
+                        threading.Thread(target=handler, args=(client_sock, addr), daemon=True).start()
+                    except socket.timeout:
+                        continue
+                    except Exception as e:
+                        if not stop_event.is_set():
+                            self._log(f"Temporary server error: {e}")
+                        break
+            finally:
+                server_socket.close()
+                loan.release()
 
-        server_thread = threading.Thread(target=server_loop, daemon=True)
-        server_thread.start()
+        try:
+            server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            port = loan.bind_temporary(server_socket, port, listener=True)
+            if port is None:
+                raise RuntimeError("No available port for temporary server")
+            server_socket.listen(max_connections)
+            with self._port_loan_condition:
+                if self._stopped:
+                    raise RuntimeError("Server has stopped")
+            bound_port = server_socket.getsockname()[1]
+            server_thread = threading.Thread(target=server_loop, daemon=True)
+            server_thread.start()
+        except BaseException:
+            if server_socket is not None:
+                server_socket.close()
+            loan.release()
+            raise
         return bound_port, server_thread, stop_event
 
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None):
@@ -8733,10 +8739,12 @@ class _ServerPortLoan:
         if port is not None:
             self.server.pfree(port)
 
-    def bind_temporary(self, sock, port):
+    def bind_temporary(self, sock, port, *, listener=False):
         if self.port is not None:
             return self.bind(sock)
         if port is not None:
+            if listener:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((self.server.host, port))
         return port
 
