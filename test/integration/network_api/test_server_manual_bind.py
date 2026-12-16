@@ -2922,6 +2922,122 @@ def test_temporary_client_manual_socket_rejects_descriptor_transfer(
     assert releases == [port]
 
 
+@pytest.mark.parametrize("phase", ["before_start", "after_start"])
+@pytest.mark.parametrize("manual", [False, True], ids=["auto", "manual"])
+def test_temporary_client_stop_before_publish_abandons_connection(
+    make_server, monkeypatch, phase, manual
+):
+    server = make_server(_free_manual_range_base(), is_hand_alloc_port=manual)
+    listener = _loopback_listener()
+    received = []
+
+    def on_data(data, _sock):
+        received.append(data)
+
+    creator, reached, release, workers, outcome = _pause_temporary_creation(
+        server,
+        monkeypatch,
+        lambda: server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1], on_data=on_data
+        ),
+        target_name="receiver",
+        phase=phase,
+    )
+    peer = None
+    try:
+        assert reached.wait(5.0)
+        listener.settimeout(2.0)
+        peer, _ = listener.accept()
+        peer.sendall(b"queued")
+        server.stop()
+        release.set()
+        creator.join(timeout=5.0)
+        assert not creator.is_alive()
+        assert isinstance(outcome.get("error"), RuntimeError), outcome
+        assert received == []
+        assert workers and not workers[0].is_alive()
+        assert server.all_allocated_ports_list == [server.port]
+        if manual:
+            assert not Path(server.port_temp_info_path).exists()
+    finally:
+        release.set()
+        creator.join(timeout=5.0)
+        if "value" in outcome:
+            sock, worker, stop = outcome["value"]
+            stop.set()
+            sock.close()
+            worker.join(timeout=5.0)
+        if peer is not None:
+            peer.close()
+        listener.close()
+        server.stop()
+
+
+@pytest.mark.parametrize("manual", [False, True], ids=["auto", "manual"])
+def test_temporary_client_published_before_return_survives_stop(
+    make_server, monkeypatch, manual
+):
+    server = make_server(_free_manual_range_base(), is_hand_alloc_port=manual)
+    listener = _loopback_listener()
+    received = []
+
+    def on_data(data, _sock):
+        received.append(data)
+
+    creator, reached, release, workers, outcome = _pause_temporary_creation(
+        server,
+        monkeypatch,
+        lambda: server.create_temporary_client(
+            "127.0.0.1", listener.getsockname()[1], on_data=on_data
+        ),
+        target_name="receiver",
+        phase="after_publish",
+    )
+    peer = None
+    result = None
+    try:
+        assert reached.wait(5.0)
+        listener.settimeout(2.0)
+        peer, _ = listener.accept()
+        peer.sendall(b"before")
+        assert wait_until(lambda: b"".join(received) == b"before", timeout=2.0)
+        assert creator.is_alive()
+        server.stop()
+        peer.sendall(b"after")
+        assert wait_until(
+            lambda: b"".join(received) == b"beforeafter", timeout=2.0
+        )
+        assert creator.is_alive()
+        release.set()
+        creator.join(timeout=5.0)
+        assert not creator.is_alive()
+        assert "error" not in outcome, outcome
+        result = outcome["value"]
+        sock, worker, stop = result
+        assert workers and workers[0] is worker
+        sock.sendall(b"reply")
+        assert peer.recv(5) == b"reply"
+        stop.set()
+        sock.close()
+        worker.join(timeout=5.0)
+        assert not worker.is_alive()
+        assert server.all_allocated_ports_list == [server.port]
+        if manual:
+            assert not Path(server.port_temp_info_path).exists()
+    finally:
+        release.set()
+        creator.join(timeout=5.0)
+        if result is not None:
+            sock, worker, stop = result
+            stop.set()
+            sock.close()
+            worker.join(timeout=5.0)
+        if peer is not None:
+            peer.close()
+        listener.close()
+        server.stop()
+
+
 def test_temporary_extensions_survive_control_disconnect_and_stop(make_server):
     base = _free_port_block(16) + 3
     server = make_server(
