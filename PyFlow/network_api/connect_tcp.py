@@ -5731,7 +5731,7 @@ class TCP_Server_Base:  # TCP server class
                     return False
                 manual = loan.port is not None
                 try:
-                    self.file_transfer_mode(  # public-key bytes always travel plaintext
+                    return self.file_transfer_mode(  # public-key bytes always travel plaintext
                         self.crypto.pub_path,
                         client_address[0],
                         file_server_port,
