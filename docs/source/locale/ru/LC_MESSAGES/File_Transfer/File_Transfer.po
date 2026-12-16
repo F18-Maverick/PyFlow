@@ -467,11 +467,6 @@ msgstr ""
 "``file_transfer_server_recv_server_start(client_id, client_socket, "
 "команда, new_save_path=None, file_name=None)``."
 
-#: ../../source/File_Transfer/File_Transfer.rst:220
-#: ee8cdc9ae93c4579a05e37b32c86f705
-msgid "Allocates a transfer port with ``palloc()``."
-msgstr "Выделяет порт передачи с помощью palloc()."
-
 #: ../../source/File_Transfer/File_Transfer.rst:221
 #: ac8a87e1e481417284d90ba8cb843415
 msgid ""
@@ -480,16 +475,6 @@ msgid ""
 msgstr ""
 "Вызывает ``file_transfer_mode_recv(хост, порт, client_socket, client_id, "
 "new_save_path, file_name, команда)``."
-
-
-#: ../../source/File_Transfer/File_Transfer.rst:234
-#: 9fe861572b8746aeaa8266d8d30f963f
-msgid ""
-"After the transfer completes (or fails), the port is released with "
-"``pfree()``."
-msgstr ""
-"После завершения передачи (или неудачи) порт освобождается с помощью "
-"``pfree()``."
 
 #: ../../source/File_Transfer/File_Transfer.rst:241
 #: 3e4e81fa8cea4ef5ab2a39602eb29355
@@ -1790,6 +1775,57 @@ msgstr ""
 "являющийся реальным ручным займом, в том числе переданный в низкоуровневый "
 "``file_transfer_mode``, сохраняет прежний переход на порт, назначенный ОС, "
 "при конфликте локальной привязки или подключения."
+
+#: ../../source/File_Transfer/File_Transfer.rst:271
+#: 752242fd3cd24b13885bd1fda53aadf2
+msgid ""
+"Obtains a transfer-port candidate through the configured allocation policy. "
+"Automatic mode uses ``palloc()`` returning ``0`` and lets the OS choose. A "
+"real manual borrow supplies the operation's loan."
+msgstr ""
+"Получает кандидат порта передачи по настроенной политике выделения. "
+"Автоматический режим использует ``palloc()``, возвращающий ``0``, и "
+"позволяет ОС выбрать порт. Реальный ручной заём предоставляет заём операции."
+
+#: ../../source/File_Transfer/File_Transfer.rst:277
+#: 9b04938a8b474bb9899c0b65e6ae78a6
+msgid ""
+"This low-level receive function binds and listens on the actual port. In "
+"manual mode it binds with the loan's exclusive rule; an actual bind conflict "
+"returns that loan and reborrows in the same registration instead of using "
+"port ``0``. It sends the actual listener port back to the client (as "
+"``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's "
+"connection, and performs the protocol steps described in "
+":ref:`file-transfer-protocol`. The received file is saved under "
+"``received_files/`` (or a subdirectory if a folder transfer was requested)."
+msgstr ""
+"Эта низкоуровневая функция приёма привязывается и слушает фактический порт. "
+"В ручном режиме она привязывается по исключительному правилу займа; при "
+"конфликте фактической привязки заём возвращается и повторно занимается в той "
+"же регистрации без использования порта ``0``. Она отправляет клиенту "
+"фактический порт слушателя (``/server_file_transfer_port <port> <fid> "
+"<stamp>``), принимает подключение клиента и выполняет шаги протокола, "
+"описанные в :ref:`file-transfer-protocol`. Принятый файл сохраняется в "
+"``received_files/`` (или в подкаталоге, если был запрошен перенос папки)."
+
+#: ../../source/File_Transfer/File_Transfer.rst:287
+#: 53b5250d49a4436d825ab8c7a36ba77e
+msgid ""
+"When listening ends, the listener socket closes and returns the current "
+"loan; the accepted data socket and its body thread do not own that loan. "
+"Listener setup, request validation, port announcement, accept and "
+"body-thread handoff failures close the listener and return the loan, and a "
+"failed body-thread handoff also releases the receive record. Automatic mode "
+"and fixed numbers keep the previous listener fallback, including binding "
+"port ``0`` and advertising the port from ``getsockname()``."
+msgstr ""
+"При завершении прослушивания сокет слушателя закрывается и возвращает "
+"текущий заём; принятый сокет данных и его поток тела этот заём не владеют. "
+"При ошибке запуска слушателя, проверки запроса, объявления порта, принятия "
+"соединения или передачи потоку тела слушатель закрывается и возвращает заём; "
+"ошибка передачи потоку тела также освобождает запись приёма. Автоматический "
+"режим и фиксированные номера сохраняют прежний резервный путь слушателя, "
+"включая привязку к порту ``0`` и объявление порта из ``getsockname()``."
 
 #~ msgid ""
 #~ "The protocol uses a set of "

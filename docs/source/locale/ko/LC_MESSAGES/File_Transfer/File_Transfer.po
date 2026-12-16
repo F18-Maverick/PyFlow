@@ -428,11 +428,6 @@ msgstr ""
 "``file_transfer_server_recv_server_start(client_id, client_socket, "
 "command, new_save_path=None, file_name=None)``을 통해 새 스레드를 생성합니다."
 
-#: ../../source/File_Transfer/File_Transfer.rst:220
-#: ee8cdc9ae93c4579a05e37b32c86f705
-msgid "Allocates a transfer port with ``palloc()``."
-msgstr "``palloc()``으로 전송 포트를 할당합니다."
-
 #: ../../source/File_Transfer/File_Transfer.rst:221
 #: ac8a87e1e481417284d90ba8cb843415
 msgid ""
@@ -441,14 +436,6 @@ msgid ""
 msgstr ""
 "``file_transfer_mode_recv(host, port, client_socket, client_id, "
 "new_save_path, file_name, command)``를 호출합니다."
-
-
-#: ../../source/File_Transfer/File_Transfer.rst:234
-#: 9fe861572b8746aeaa8266d8d30f963f
-msgid ""
-"After the transfer completes (or fails), the port is released with "
-"``pfree()``."
-msgstr "전송이 완료(또는 실패)된 후 ``pfree()``를 사용하여 포트가 해제됩니다."
 
 #: ../../source/File_Transfer/File_Transfer.rst:241
 #: 3e4e81fa8cea4ef5ab2a39602eb29355
@@ -1650,6 +1637,50 @@ msgstr ""
 "사용자 정의 ``palloc()`` 훅이 반환하는 고정 번호는 이전의 직접 바인딩 동작을 유지합니다. 실제 수동 대출이 아닌 고정 0이 "
 "아닌 원본 포트는 저수준 ``file_transfer_mode``에 전달된 경우를 포함해 로컬 바인딩 또는 연결 충돌 시 OS 할당 원본 "
 "포트로의 기존 폴백을 유지합니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:271
+#: 752242fd3cd24b13885bd1fda53aadf2
+msgid ""
+"Obtains a transfer-port candidate through the configured allocation policy. "
+"Automatic mode uses ``palloc()`` returning ``0`` and lets the OS choose. A "
+"real manual borrow supplies the operation's loan."
+msgstr ""
+"설정된 할당 정책으로 전송 포트 후보를 얻습니다. 자동 모드는 ``0``을 반환하는 ``palloc()``을 사용하고 OS가 선택하게 "
+"합니다. 실제 수동 대출은 해당 작업의 대출을 제공합니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:277
+#: 9b04938a8b474bb9899c0b65e6ae78a6
+msgid ""
+"This low-level receive function binds and listens on the actual port. In "
+"manual mode it binds with the loan's exclusive rule; an actual bind conflict "
+"returns that loan and reborrows in the same registration instead of using "
+"port ``0``. It sends the actual listener port back to the client (as "
+"``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's "
+"connection, and performs the protocol steps described in "
+":ref:`file-transfer-protocol`. The received file is saved under "
+"``received_files/`` (or a subdirectory if a folder transfer was requested)."
+msgstr ""
+"이 저수준 수신 함수는 실제 포트에서 바인딩하고 수신 대기합니다. 수동 모드에서는 대출의 배타적 규칙으로 바인딩하며, 실제 바인딩이 "
+"충돌하면 포트 ``0``을 사용하지 않고 그 대출을 반환하고 같은 등록 범위에서 다시 빌립니다. 실제 리스너 포트를 클라이언트에 "
+"보내고(``/server_file_transfer_port <port> <fid> <stamp>``), 클라이언트 연결을 수락하며, "
+":ref:`file-transfer-protocol`에 설명된 프로토콜 단계를 수행합니다. 수신한 파일은 "
+"``received_files/`` 아래(폴더 전송이 요청된 경우 하위 디렉터리)에 저장됩니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:287
+#: 53b5250d49a4436d825ab8c7a36ba77e
+msgid ""
+"When listening ends, the listener socket closes and returns the current "
+"loan; the accepted data socket and its body thread do not own that loan. "
+"Listener setup, request validation, port announcement, accept and "
+"body-thread handoff failures close the listener and return the loan, and a "
+"failed body-thread handoff also releases the receive record. Automatic mode "
+"and fixed numbers keep the previous listener fallback, including binding "
+"port ``0`` and advertising the port from ``getsockname()``."
+msgstr ""
+"수신이 끝나면 리스너 소켓이 닫히고 현재 대출을 반환합니다. 수락된 데이터 소켓과 본문 스레드는 그 대출을 소유하지 않습니다. 리스너 "
+"시작, 요청 검증, 포트 알림, 연결 수락 및 본문 스레드 인계에 실패하면 리스너를 닫고 대출을 반환하며, 본문 스레드 인계에 실패하면 "
+"수신 레코드도 해제합니다. 자동 모드와 고정 번호는 포트 ``0`` 바인딩과 ``getsockname()``의 포트 알림을 포함한 이전 "
+"리스너 폴백을 유지합니다."
 
 #~ msgid ""
 #~ "The protocol uses a set of "

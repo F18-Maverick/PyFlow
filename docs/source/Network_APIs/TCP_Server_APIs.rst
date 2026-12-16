@@ -1142,11 +1142,27 @@ source port rather than falling back to port ``0``. Automatic mode and fixed
 numbers returned by a custom ``palloc`` hook keep their previous direct-bind
 behavior. A fixed nonzero source port that is not a real manual loan, including
 one passed to a low-level ``file_transfer_mode`` call, still retries from an
-OS-assigned source port on a local bind or connect conflict. Receive and relay
-listeners keep their separate bind rules: a conflicting listener bind can bind
+OS-assigned source port on a local bind or connect conflict. Relay listeners
+keep their separate fallback rules: a conflicting relay listener bind can bind
 port ``0`` and advertise the actual port returned by ``getsockname()``, and an
-allocated listener port remains reserved until cleanup releases the original
-``palloc`` value.
+allocated relay listener port remains reserved until cleanup releases the
+original ``palloc`` value.
+
+For built-in Server file, folder, multiple-file, public-key and resume receives,
+a real manual borrow is also owned by the receive operation. The low-level
+receive function binds the listener with the loan's exclusive rule; an actual
+bind conflict returns that loan and reborrows in the same registration. The
+transfer-port reply advertises the actual listening port, and the listener
+closes and returns the current loan when listening ends; the accepted data
+socket and its body thread do not own that loan. A listener that fails during
+setup, request validation, port announcement, accept or body-thread handoff
+closes its socket and returns the loan, and a failed body-thread handoff also
+releases the receive record.
+
+Automatic mode, fixed numbers returned by a custom ``palloc`` hook and direct
+low-level ``file_transfer_mode_recv`` calls with an explicit fixed source port
+keep the previous receive-listener fallback, including binding port ``0`` and
+advertising the actual port returned by ``getsockname()``.
 
 Client-to-server transfer flow:
 
@@ -1157,10 +1173,11 @@ Client-to-server transfer flow:
    thread: ``file_transfer_server_recv_server_start_thread`` for ``/file``
    and ``file_folder_transfer_server_recv_server_start_thread`` for
    ``/file_folder``.
-3. The server allocates an ephemeral transfer port 
-   with ``palloc`` and sends 
+3. The server obtains a transfer-port listener through the configured
+   allocation policy and sends
    ``/server_file_transfer_port <port> <fid> <stamp>``
-   back to the client.
+   back to the client. In manual mode the reply carries the actual listening
+   port of the operation loan; automatic and fixed ports keep their fallback.
 4. The client connects to that transfer port and sends 
    file metadata, including length-prefixed filename 
    and file size.

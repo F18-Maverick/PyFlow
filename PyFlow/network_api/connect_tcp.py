@@ -6466,7 +6466,8 @@ class TCP_Server_Base:  # TCP server class
         ``/file_folder <rel> <dest>``) is folder creation: the directory is
         created here, on the control line, and no transfer leg is opened. A
         command with an id carries one file of the folder and starts the usual
-        receive leg.
+        receive leg. Each file receive uses the listener ownership and fallback
+        rules of `file_transfer_server_recv_server_start`.
 
         Args:
             command (object): Value used by the operation.
@@ -6502,6 +6503,9 @@ class TCP_Server_Base:  # TCP server class
     ):
         """Start a server-side file receive operation.
 
+        The listener ownership and cleanup rules are those of
+        `file_transfer_server_recv_server_start`.
+
         Args:
             client_id (object): Value used by the operation.
             client_socket (socket.socket): Value used by the operation.
@@ -6518,6 +6522,17 @@ class TCP_Server_Base:  # TCP server class
         self, client_id, client_socket, command, new_save_path=None, file_name=None
     ):
         """Receive a file sent by a connected client.
+
+        In manual mode the transfer listener is a real operation loan. The
+        low-level receive function binds the listener with the Server's exclusive
+        rule and reborrows in the same registration if that bind loses a race;
+        the transfer-port reply advertises the actual listening port, and the
+        listener returns the current loan when listening ends. The accepted data
+        socket and its body thread do not own that loan. Automatic mode and fixed
+        numbers returned by a custom `palloc` hook keep the previous listener
+        fallback. Failures before or during body-thread handoff close the
+        listener and return the loan; a failed handoff also releases the receive
+        record.
 
         Args:
             client_id (object): Value used by the operation.
@@ -6566,9 +6581,21 @@ class TCP_Server_Base:  # TCP server class
     ):
         """Receive one file over a transfer sub-connection.
 
+        When the active receive operation passes a real manual loan, that loan
+        binds the listener with the Server's exclusive rule, reborrows in the same
+        registration after an actual bind race, and remains the operation's loan
+        until the listener closes; the accepted data socket and body thread do
+        not own it. The transfer-port reply uses the actual listening port. A
+        direct call with an explicit fixed nonzero port and no real loan keeps
+        the existing listener fallback to port 0. Automatic mode and fixed hook
+        returns keep their direct-bind behavior.
+
         Args:
             server_file_address (str): Local address for the transfer listener.
-            server_file_port (int): Local port for the transfer listener.
+            server_file_port (int): Local port for the transfer listener. Port 0
+                asks the OS; a direct fixed nonzero port keeps the low-level
+                listener fallback. Built-in receive entries pass a real manual
+                loan when one is available.
             client_socket (socket.socket): Sender's control socket.
             client_id (str): Sender identifier in ``"ip:port"`` form.
             new_save_path (str | None): Relative directory for folder contents.

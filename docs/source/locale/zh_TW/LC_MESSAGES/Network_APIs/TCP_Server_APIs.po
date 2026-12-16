@@ -2211,7 +2211,7 @@ msgstr ""
 "以及（如果平台支援）``share()``。"
 
 #: ../../source/Network_APIs/TCP_Server_APIs.rst:1137
-#: 3634e954d207470484d24043ba272cb6
+#: 4157f0cb03234f96bab729e1e650e206
 msgid ""
 "For built-in Server file, folder, multiple-file, public-key and resume "
 "sends, a real manual borrow is owned by the operation. The sender binds the "
@@ -2222,17 +2222,58 @@ msgid ""
 "their previous direct-bind behavior. A fixed nonzero source port that is not "
 "a real manual loan, including one passed to a low-level "
 "``file_transfer_mode`` call, still retries from an OS-assigned source port "
-"on a local bind or connect conflict. Receive and relay listeners keep their "
-"separate bind rules: a conflicting listener bind can bind port ``0`` and "
+"on a local bind or connect conflict. Relay listeners keep their separate "
+"fallback rules: a conflicting relay listener bind can bind port ``0`` and "
 "advertise the actual port returned by ``getsockname()``, and an allocated "
-"listener port remains reserved until cleanup releases the original "
+"relay listener port remains reserved until cleanup releases the original "
 "``palloc`` value."
 msgstr ""
 "伺服器內建的檔案、目錄、多檔案、公鑰與續傳傳送中，真實手動借用歸該操作所有。傳送方使用借用的獨占規則綁定傳輸 "
 "socket；實際綁定衝突時歸還該借用並在同一登記內重新借用，傳輸使用最終來源埠，而不是回退到埠 ``0``。自動模式以及自訂 ``palloc`` "
 "鉤子傳回的固定號碼維持原有的直接綁定行為。不是真實手動借用的固定非零來源埠，包括傳給低層 ``file_transfer_mode`` "
-"呼叫的號碼，在本機綁定或連線衝突時仍重試作業系統分配的來源埠。接收與轉送監聽器維持各自獨立的綁定規則：監聽器綁定衝突時可以綁定埠 ``0`` 並公告 "
-"``getsockname()`` 傳回的實際埠；已分配的監聽器埠在清理釋放原 ``palloc`` 值之前保持保留。"
+"呼叫的號碼，在本機綁定或連線衝突時仍重試作業系統分配的來源埠。轉送監聽器維持各自獨立的回退規則：轉送監聽器綁定衝突時可以綁定埠 ``0`` 並公告 "
+"``getsockname()`` 傳回的實際埠；已分配的轉送監聽器埠在清理釋放原 ``palloc`` 值之前保持保留。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1151
+#: 20b0bf3cf83a48619ce325d1d91b7938
+msgid ""
+"For built-in Server file, folder, multiple-file, public-key and resume "
+"receives, a real manual borrow is also owned by the receive operation. The "
+"low-level receive function binds the listener with the loan's exclusive "
+"rule; an actual bind conflict returns that loan and reborrows in the same "
+"registration. The transfer-port reply advertises the actual listening port, "
+"and the listener closes and returns the current loan when listening ends; "
+"the accepted data socket and its body thread do not own that loan. A "
+"listener that fails during setup, request validation, port announcement, "
+"accept or body-thread handoff closes its socket and returns the loan, and a "
+"failed body-thread handoff also releases the receive record."
+msgstr ""
+"伺服器內建的檔案、目錄、多檔案、公鑰與續傳接收中，真實手動借用同樣歸接收操作所有。低層接收函式使用借用的獨占規則綁定監聽器；實際綁定衝突時歸還該借用並在同一登記內重新借用。傳輸埠回覆公告實際監聽埠；監聽結束時監聽器關閉並歸還目前借用，已接受的資料 "
+"socket 及其正文執行緒不擁有該借用。監聽器在啟動、請求驗證、埠公告、接入或正文執行緒交接失敗時關閉 socket "
+"並歸還借用；正文執行緒交接失敗還會釋放接收紀錄。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1162
+#: 040dac8115094ba3ad390098fa16cc7e
+msgid ""
+"Automatic mode, fixed numbers returned by a custom ``palloc`` hook and "
+"direct low-level ``file_transfer_mode_recv`` calls with an explicit fixed "
+"source port keep the previous receive-listener fallback, including binding "
+"port ``0`` and advertising the actual port returned by ``getsockname()``."
+msgstr ""
+"自動模式、自訂 ``palloc`` 鉤子傳回的固定號碼，以及使用明確固定監聽埠的低層 ``file_transfer_mode_recv`` "
+"直接呼叫，維持原有的接收監聽回退行為，包括綁定埠 ``0`` 並公告 ``getsockname()`` 傳回的實際埠。"
+
+#: ../../source/Network_APIs/TCP_Server_APIs.rst:1176
+#: fa4067f02f0346f2b1c292726bc2d134
+msgid ""
+"The server obtains a transfer-port listener through the configured "
+"allocation policy and sends ``/server_file_transfer_port <port> <fid> "
+"<stamp>`` back to the client. In manual mode the reply carries the actual "
+"listening port of the operation loan; automatic and fixed ports keep their "
+"fallback."
+msgstr ""
+"伺服器依設定的分配策略取得傳輸埠監聽器，並將 ``/server_file_transfer_port <port> <fid> <stamp>`` "
+"傳回用戶端。手動模式下該回覆攜帶操作借用的實際監聽埠；自動與固定埠維持原有回退。"
 
 #~ msgid ""
 #~ "*Note: In the main class of the"

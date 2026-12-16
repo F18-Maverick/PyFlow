@@ -268,23 +268,29 @@ The server then:
    ``file_transfer_server_recv_server_start(client_id,
    client_socket, command,
    new_save_path=None, file_name=None)``.
-2. Allocates a transfer port with ``palloc()``.
+2. Obtains a transfer-port candidate through the configured allocation
+   policy. Automatic mode uses ``palloc()`` returning ``0`` and lets the OS
+   choose. A real manual borrow supplies the operation's loan.
 3. Calls ``file_transfer_mode_recv(host, port,
    client_socket, client_id,
    new_save_path, file_name, command)``.
-4. This low-level receive function sets up a listening
-   socket on the allocated
-   port, sends the port number back to the client (as
-   ``/server_file_transfer_port <port> <fid> <stamp>``),
-   accepts the client's
+4. This low-level receive function binds and listens on the actual port. In
+   manual mode it binds with the loan's exclusive rule; an actual bind
+   conflict returns that loan and reborrows in the same registration instead
+   of using port ``0``. It sends the actual listener port back to the client
+   (as ``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's
    connection, and performs the protocol steps
    described in
    :ref:`file-transfer-protocol`. The received file is saved under
    ``received_files/`` (or a subdirectory if a folder
    transfer was requested).
-5. After the transfer completes (or fails), the port is
-   released with
-   ``pfree()``.
+5. When listening ends, the listener socket closes and returns the current
+   loan; the accepted data socket and its body thread do not own that loan.
+   Listener setup, request validation, port announcement, accept and
+   body-thread handoff failures close the listener and return the loan, and a
+   failed body-thread handoff also releases the receive record. Automatic mode
+   and fixed numbers keep the previous listener fallback, including binding
+   port ``0`` and advertising the port from ``getsockname()``.
 
 .. _server-initiated-flow:
 
