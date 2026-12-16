@@ -1016,6 +1016,35 @@ msgstr ""
 "只是请求退出，因此请等待线程结束，并在复用该号码前检查借用记录。实际源端口是该 socket 的 ``getsockname()`` 端口。手动 "
 "socket 拒绝 ``dup()``、``detach()`` 以及（如果平台支持）``share()``。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**文件和公钥发送使用本次操作的借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"服务器内置的文件、目录、多文件、公钥和续传发送按相同的实例策略借用源端口。真实手动借用使用独占规则绑定传输 "
+"socket；如果实际绑定竞争失败，会归还该借用并在同一登记内使用另一个端口，而不是操作系统分配的端口。传输使用实际源端口；发送操作退出时归还当前借用。自动模式以及自定义 "
+"``palloc()`` 钩子返回的固定号码保持原有的直接绑定行为。不是真实手动借用的固定非零源端口，包括传给低层 "
+"``file_transfer_mode`` "
+"的号码，在本地绑定或连接冲突时仍保留回退到操作系统分配端口的原有行为。接收和转发监听器保持各自独立的绑定和公告端口规则。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

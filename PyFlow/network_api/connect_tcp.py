@@ -6895,6 +6895,9 @@ class TCP_Server_Base:  # TCP server class
     def diff_multiple_file_diff_multiple_client_transfer_server_recv_client_start(self, message):
         """Send grouped files and folders to their listed clients.
 
+        Each file uses the source-port ownership and fallback rules of
+        `file_transfer_server_recv_client_start`.
+
         Args:
             message (object): Value used by the operation.
         """
@@ -6983,6 +6986,9 @@ class TCP_Server_Base:  # TCP server class
     def multiple_file_multiple_client_transfer_server_recv_client_start(self, message):
         """Send requested files or folders to each listed client.
 
+        Each file uses the source-port ownership and fallback rules of
+        `file_transfer_server_recv_client_start`.
+
         Args:
             message (object): Value used by the operation.
         """
@@ -7049,6 +7055,9 @@ class TCP_Server_Base:  # TCP server class
 
     def folder_file_transfer_server_recv_client_start(self, message):
         """Send a folder's contents to one connected client.
+
+        Each file uses the source-port ownership and fallback rules of
+        `file_transfer_server_recv_client_start`.
 
         Args:
             message (object): Value used by the operation.
@@ -7157,6 +7166,9 @@ class TCP_Server_Base:  # TCP server class
     def file_transfer_server_recv_client_start_thread(self, message, file_folder_abspath=None):
         """Start a thread to send a file or folder item to a client.
 
+        The source-port and fallback rules are those of
+        `file_transfer_server_recv_client_start`.
+
         Args:
             message (object): Value used by the operation.
             file_folder_abspath (str): Value used by the operation.
@@ -7170,6 +7182,14 @@ class TCP_Server_Base:  # TCP server class
 
     def file_transfer_server_recv_client_start(self, message, file_folder_abspath):
         """Send a file or folder item to the addressed connected client.
+
+        In manual mode the transfer source port is a real operation loan. The
+        low-level sender binds the actual socket through the Server's exclusive
+        rule and reborrows in the same registration if that bind loses a race;
+        the transfer proceeds from the resulting source port and the operation
+        returns the current loan when the send exits. Automatic mode and fixed
+        numbers returned by a custom `palloc` hook keep the previous direct-bind
+        and fixed-port fallback behavior.
 
         Args:
             message (object): Value used by the operation.
@@ -7248,11 +7268,21 @@ class TCP_Server_Base:  # TCP server class
     ):
         """Send one file over a transfer sub-connection.
 
+        When the active operation passes a real manual loan, that loan binds
+        the actual transfer socket with the Server's exclusive rule, reborrows
+        in the same registration after an actual bind race, and remains the
+        operation's loan until the caller returns it after the transfer. A
+        direct call with an explicit fixed nonzero source port and no real loan
+        keeps the existing retry from an OS-assigned port on a local bind or
+        connect conflict.
+
         Args:
             filename (str): Source file path.
             server_address (str): Transfer listener address.
             server_port (int): Transfer listener port.
-            client_port (int): Local port to bind for the transfer.
+            client_port (int): Local source port. Port 0 asks the OS; a direct
+                fixed nonzero port keeps the low-level OS fallback on a local
+                conflict.
             control_socket (socket.socket | None): Control socket carrying the mode stamp.
             crypto (str | None): ``"plain"`` or encrypted transfer stamp.
             fid (int | None): Transfer ID used for progress and pause tracking.

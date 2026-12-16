@@ -508,6 +508,21 @@ requests exit, so join the thread and check the loan record before reusing the
 number. The actual source port is the socket's ``getsockname()`` port. A manual
 socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
 
+**File and public-key sends use the operation loan**
+
+Built-in Server file, folder, multiple-file, public-key and resume sends borrow
+their source port with the same instance policy. A real manual borrow binds the
+transfer socket with the exclusive rule; when the actual bind loses a race,
+that loan is returned and another port in the same registration is used, not an
+OS-assigned port. The transfer proceeds with the actual source port, and the
+current loan is returned when the send operation exits. Automatic mode and
+fixed numbers returned by a custom ``palloc()`` hook keep their previous
+direct-bind behavior. A fixed nonzero source port that is not a real manual
+loan, including one passed to low-level ``file_transfer_mode``, retains the
+original fallback to an OS-assigned source port on a local bind or connect
+conflict. Receive and relay listeners keep their separate bind and
+advertised-port rules.
+
 ### Client‑Side Port Allocation APIs
 
 For extension socket I/O, prefer :ref:`client-create-bound-socket`: the client

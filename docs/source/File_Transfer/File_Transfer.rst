@@ -686,6 +686,16 @@ the floor, so restoring it lets the same Server continue without restart or
 reconnect. A probe does not reserve the number for the caller's actual bind;
 bare ``palloc()`` callers still bind it themselves and return the loan.
 
+For built-in Server file, folder, multiple-file, public-key and resume sends, a
+real manual borrow supplies the source port, an actual bind conflict returns
+that loan and reborrows in the same registration, and the transfer uses the
+actual source port rather than falling back to port ``0``. Automatic mode and
+fixed numbers returned by a custom ``palloc()`` hook keep their previous
+direct-bind behavior. A fixed nonzero source port that is not a real manual
+loan, including one passed to low-level ``file_transfer_mode``, retains the
+original fallback to an OS-assigned source port on a local bind or connect
+conflict.
+
 *Note: For more details about port allocation, please
 visit the Port Allocation API
 sections in :doc:`TCP_Server_APIs` and

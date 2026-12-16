@@ -1134,12 +1134,19 @@ and server-initiated transfers. They handle the coordination
 of transfer ports, client connections, and the actual file 
 data transfer operations.*
 
-For built-in file transfers on the server, a nonzero port returned by ``palloc`` is
-best-effort. If a sender's local ``bind`` or ``connect`` reports a port
-conflict, it retries with an OS-assigned source port. If a receive or relay
-listener's ``bind`` conflicts, it binds port ``0`` and advertises the actual
-port returned by ``getsockname()``. An allocated listener port remains reserved
-until cleanup releases the original ``palloc`` value.
+For built-in Server file, folder, multiple-file, public-key and resume sends, a
+real manual borrow is owned by the operation. The sender binds the transfer
+socket with the loan's exclusive rule; an actual bind conflict returns that
+loan and reborrows in the same registration, and the transfer uses the resulting
+source port rather than falling back to port ``0``. Automatic mode and fixed
+numbers returned by a custom ``palloc`` hook keep their previous direct-bind
+behavior. A fixed nonzero source port that is not a real manual loan, including
+one passed to a low-level ``file_transfer_mode`` call, still retries from an
+OS-assigned source port on a local bind or connect conflict. Receive and relay
+listeners keep their separate bind rules: a conflicting listener bind can bind
+port ``0`` and advertise the actual port returned by ``getsockname()``, and an
+allocated listener port remains reserved until cleanup releases the original
+``palloc`` value.
 
 Client-to-server transfer flow:
 

@@ -1064,6 +1064,35 @@ msgstr ""
 "``getsockname()`` ポートです。手動ソケットは ``dup()``、``detach()``、および利用可能な場合は "
 "``share()`` を拒否します。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**ファイルと公開鍵の送信は操作の借用を使用する**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"サーバー組み込みのファイル、フォルダー、複数ファイル、公開鍵、再開の送信は、同じインスタンスポリシーで送信元ポートを借用します。実際の手動借用は排他規則で転送ソケットをバインドします。実際のバインドが競合に負けた場合、その借用を返却し、OS "
+"が割り当てたポートではなく同じ登録内の別ポートを使用します。転送は実際の送信元ポートで行われ、送信操作の終了時に現在の借用が返却されます。自動モードおよびカスタム "
+"``palloc()`` フックが返す固定番号は、従来の直接バインド動作を維持します。実際の手動借用ではない固定の非ゼロ送信元ポートは、低レベル "
+"``file_transfer_mode`` に渡されたものを含め、ローカルのバインドまたは接続競合時に OS "
+"割り当てポートへの従来のフォールバックを維持します。受信およびリレーのリスナーは、別個のバインドおよび告知ポート規則を維持します。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "

@@ -1536,6 +1536,23 @@ msgstr ""
 "``PermissionError``，只有该操作失败。登记、已有借用、主监听和已有连接保持不变，后续借用会重新检查下界，因此恢复下界后同一服务器无需重启或重连即可继续。探测不会为调用者的实际绑定保留号码；直接调用 "
 "``palloc()`` 的调用者仍需自行绑定并归还借用。"
 
+#: ../../source/File_Transfer/File_Transfer.rst:689
+#: 60545db1b7534fc9b440b3562518c35d
+msgid ""
+"For built-in Server file, folder, multiple-file, public-key and resume "
+"sends, a real manual borrow supplies the source port, an actual bind "
+"conflict returns that loan and reborrows in the same registration, and the "
+"transfer uses the actual source port rather than falling back to port ``0``. "
+"Automatic mode and fixed numbers returned by a custom ``palloc()`` hook keep "
+"their previous direct-bind behavior. A fixed nonzero source port that is not "
+"a real manual loan, including one passed to low-level "
+"``file_transfer_mode``, retains the original fallback to an OS-assigned "
+"source port on a local bind or connect conflict."
+msgstr ""
+"服务器内置的文件、目录、多文件、公钥和续传发送中，真实手动借用提供源端口；实际绑定冲突时归还该借用并在同一登记内重新借用，传输使用实际源端口，而不是回退到端口 "
+"``0``。自动模式以及自定义 ``palloc()`` 钩子返回的固定号码保持原有的直接绑定行为。不是真实手动借用的固定非零源端口，包括传给低层 "
+"``file_transfer_mode`` 的号码，在本地绑定或连接冲突时保留回退到操作系统分配源端口的原有行为。"
+
 #~ msgid ""
 #~ "The protocol uses a set of "
 #~ "predefined string constants, loaded from "

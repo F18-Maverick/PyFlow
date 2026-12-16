@@ -1018,6 +1018,35 @@ msgstr ""
 "``getsockname()`` 埠。手動 socket 拒絕 ``dup()``、``detach()`` "
 "以及（如果平台支援）``share()``。"
 
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**檔案與公鑰傳送使用本次操作的借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"伺服器內建的檔案、目錄、多檔案、公鑰與續傳傳送依相同實例策略借用來源埠。真實手動借用使用獨占規則綁定傳輸 "
+"socket；如果實際綁定競爭失敗，會歸還該借用並在同一登記內使用另一個埠，而不是作業系統分配的埠。傳輸使用實際來源埠；傳送操作退出時歸還目前借用。自動模式以及自訂 "
+"``palloc()`` 鉤子傳回的固定號碼維持原有的直接綁定行為。不是真實手動借用的固定非零來源埠，包括傳給低層 "
+"``file_transfer_mode`` "
+"的號碼，在本機綁定或連線衝突時仍保留回退到作業系統分配埠的原有行為。接收與轉送監聽器維持各自獨立的綁定與公告埠規則。"
+
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
 #~ "``port+1`` and moves upward by "
