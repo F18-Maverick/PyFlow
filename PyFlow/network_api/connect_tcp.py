@@ -3152,6 +3152,7 @@ class TCP_Server_Base:  # TCP server class
         self.file_transfer_dir = os.path.join(self.project_dir, "received_files")
         self.host = host
         self.port = port
+        self._configured_port = port
         self.all_allocated_ports_list = [self.port]
         self.max_clients = max_clients
         self.is_hand_alloc_port = is_hand_alloc_port
@@ -3834,15 +3835,20 @@ class TCP_Server_Base:  # TCP server class
             os.remove(self.server_port_lock_file)
 
     def _compliant_server_port(self, radius, span):
-        """Return a base whose data candidates include an unprivileged port.
+        """Return a base whose main port is compliant with the privilege floor.
 
-        The caller has already validated the preferred range. None means no
-        complete range fits above the local privilege floor.
+        The caller has already validated the configured range. A configured
+        privileged main port is kept only while it was not moved by avoidance
+        and its range has an unprivileged data candidate; automatically chosen
+        bases always have an unprivileged main port. None means no complete
+        range fits above the local privilege floor.
         """
         first = _first_unprivileged_port(self.host)
-        if self.max_port >= first:
+        if self.port >= first:
             return self.port
-        lowest = max(1, first - span)
+        if self.port == self._configured_port and self.max_port >= first:
+            return self.port
+        lowest = max(1, first - radius)
         if lowest + span > 65535:
             return None
         low = lowest
@@ -3857,10 +3863,12 @@ class TCP_Server_Base:  # TCP server class
     def _hand_alloc_port(self, port_add_step, port_range_num):
         """Allocate the next free server port range and record it on disk.
 
-        ``port`` is moved past the ranges already recorded by other servers and
-        past ranges whose data candidates are all privileged. The caller holds
-        the cross-process lock; False means no complete compliant range exists
-        yet and the caller must release the lock and retry.
+        ``port`` is moved past the ranges already recorded by other servers.
+        Automatic migration also moves the main port to the local privilege
+        floor, while a configured privileged main port may stay when its range
+        already has an unprivileged data candidate. The caller holds the
+        cross-process lock; False means no complete compliant range exists yet
+        and the caller must release the lock and retry.
 
         Args:
             port_add_step (int): Step between candidate ports.
@@ -3883,6 +3891,7 @@ class TCP_Server_Base:  # TCP server class
             )
         self.port_add_step = port_add_step
         self.port_range_num = port_range_num
+        self.port = self._configured_port
         self.add_latest_port = self.port + 1
         self.minus_latest_port = self.port
         self.each_client_port_range = int(self.port_range_num / self.max_clients)
