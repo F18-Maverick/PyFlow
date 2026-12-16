@@ -2868,8 +2868,9 @@ def test_file_outbound_manual_folder_uses_one_loan_per_file(
             timeout=15,
         )
         assert len(borrowed) == 2
-        initial_ports = {port for port, _loan in borrowed}
-        assert initial_ports <= set(released)
+        expected_ports = sorted(port for port, _loan in borrowed)
+        assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+        assert sorted(released) == expected_ports
         assert all(server.min_port <= port <= server.max_port for port in released)
     finally:
         if unrelated in server.all_allocated_ports_list:
@@ -2919,8 +2920,9 @@ def test_file_outbound_manual_batch_sends_multiple_files(
             timeout=15,
         )
         assert len(borrowed) == 2
-        initial_ports = {port for port, _loan in borrowed}
-        assert initial_ports <= set(released)
+        expected_ports = sorted(port for port, _loan in borrowed)
+        assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+        assert sorted(released) == expected_ports
         assert all(server.min_port <= port <= server.max_port for port in released)
     finally:
         if unrelated in server.all_allocated_ports_list:
@@ -2970,8 +2972,8 @@ def test_file_outbound_manual_bind_race_reborrows_actual_port(
         assert all(
             server.min_port <= port <= server.max_port for port in released
         )
-        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
-        assert set(loans) <= set(released)
+        assert wait_until(lambda: released == loans, timeout=5)
+        assert released == loans
         assert released[-1] == loans[-1]
         assert all(loan.port is None for _port, loan in borrowed)
         assert server.all_allocated_ports_list == [server.port, unrelated]
@@ -3303,8 +3305,9 @@ def test_file_receive_manual_bind_race_reborrows_and_announces_actual(
         assert loans[0] == borrowed[0][0]
         assert len(set(loans)) == len(loans)
         assert all(server.min_port <= port <= server.max_port for port in loans)
-        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
-        assert set(loans) <= set(released)
+        assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+        assert wait_until(lambda: released == loans, timeout=5)
+        assert released == loans
         assert _assert_receive_announcements(server, announcements, accepted) == [
             loans[-1]
         ]
@@ -3350,8 +3353,10 @@ def test_file_receive_manual_folder_uses_listener_loans(
     )
     announced = _assert_receive_announcements(server, announcements, accepted)
     assert len(announced) == 2
-    assert {port for port, _loan in borrowed} <= set(released)
+    expected_ports = sorted(port for port, _loan in borrowed)
     assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+    assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+    assert sorted(released) == expected_ports
 
 
 def test_file_receive_manual_multiple_files_use_listener_loans(
@@ -3388,8 +3393,10 @@ def test_file_receive_manual_multiple_files_use_listener_loans(
     )
     announced = _assert_receive_announcements(server, announcements, accepted)
     assert len(announced) == 2
-    assert {port for port, _loan in borrowed} <= set(released)
+    expected_ports = sorted(port for port, _loan in borrowed)
     assert wait_until(lambda: not server.file_recv_progress, timeout=10)
+    assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+    assert sorted(released) == expected_ports
 
 
 def test_file_receive_manual_resume_uses_listener_loan(
@@ -3485,9 +3492,10 @@ def test_file_receive_manual_public_key_push_uses_listener_loan(
         )
         announced = _assert_receive_announcements(server, announcements, accepted)
         assert len(announced) == 1
-        assert set(announced) <= {port for port, _loan in borrowed}
-        assert wait_until(lambda: set(announced) <= set(released), timeout=5)
-        assert set(announced) <= set(released)
+        expected_ports = sorted(port for port, _loan in borrowed)
+        assert set(announced) <= set(expected_ports)
+        assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+        assert sorted(released) == expected_ports
         assert all(loan.port is None for _port, loan in borrowed)
         assert True in push_results[initial_pushes:]
     finally:
@@ -4086,9 +4094,10 @@ def test_forward_relay_manual_concurrent_relays_hold_distinct_listeners(
         )
         assert len(announced) == 2
         assert len(set(announced)) == 2
-        assert set(announced) == {port for port, _loan in borrowed}
-        assert wait_until(lambda: set(announced) <= set(released), timeout=5)
-        assert set(announced) <= set(released)
+        expected_ports = sorted(port for port, _loan in borrowed)
+        assert set(announced) == set(expected_ports)
+        assert wait_until(lambda: sorted(released) == expected_ports, timeout=5)
+        assert sorted(released) == expected_ports
         assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
         for client in clients:
@@ -4284,8 +4293,9 @@ def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
         assert loans[0] == borrowed[0][0]
         assert len(set(loans)) == len(loans)
         assert all(server.min_port <= port <= server.max_port for port in loans)
-        assert wait_until(lambda: set(loans) <= set(released), timeout=5)
-        assert set(loans) <= set(released)
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+        assert wait_until(lambda: released == loans, timeout=5)
+        assert released == loans
         assert _assert_receive_announcements(
             server, announcements, accepted
         ) == [loans[-1]]
@@ -4295,7 +4305,6 @@ def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
             for local, _peer, is_server in accepted
             if is_server and local is not None
         }
-        assert wait_until(lambda: not server._forward_relays, timeout=15)
     finally:
         if thief is not None:
             thief.close()
