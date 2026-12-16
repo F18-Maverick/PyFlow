@@ -325,6 +325,15 @@ def _record_server_transfer_port_announcements(server, monkeypatch):
     return announcements
 
 
+def _connected_file_client(server, tmp_path, name):
+    client, recv_dir = _make_file_client(server, tmp_path, name)
+    assert client.connect()
+    assert wait_until(
+        lambda: client.client_socket.getsockname() in server.clients, timeout=5
+    )
+    return client, recv_dir
+
+
 def _server_receive_control(server, client):
     client_addr = client.client_socket.getsockname()
     assert wait_until(lambda: client_addr in server.clients, timeout=5)
@@ -349,10 +358,16 @@ def _accepted_manual_listener_ports(server, accepted):
     )
 
 
-def _assert_receive_announcements(server, announcements, accepted):
+def _assert_receive_announcements(
+    server, announcements, accepted, *, allow_extra=False
+):
     announced = sorted(port for port, _fid in announcements)
     assert announced, "the receive listener was not announced"
-    assert announced == _accepted_manual_listener_ports(server, accepted)
+    accepted_ports = _accepted_manual_listener_ports(server, accepted)
+    if allow_extra:
+        assert set(announced) <= set(accepted_ports)
+    else:
+        assert announced == accepted_ports
     assert all(server.min_port <= port <= server.max_port for port in announced)
     return announced
 
@@ -376,6 +391,18 @@ def manual_file_pair(make_server, tmp_path):
     finally:
         if client is not None:
             client.close()
+        server.stop()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def manual_forward_server(make_server, tmp_path):
+    server, thread, _base = _start_manual_file_server(
+        make_server, tmp_path, max_clients=4, port_range_num=8
+    )
+    try:
+        yield server, tmp_path
+    finally:
         server.stop()
         thread.join(timeout=5)
 
@@ -3712,3 +3739,467 @@ def test_file_receive_manual_handoff_failure_releases_listener_and_record(
     assert server.all_allocated_ports_list == [server.port]
     assert server._receive_transfers == {}
     assert not server.file_recv_progress
+
+
+def test_forward_relay_manual_first_uses_and_releases_upstream_listener_loan(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        src = tmp_path / "forward_payload.bin"
+        payload = b"manual forward payload\n" * 256
+        src.write_bytes(payload)
+        target_addr = target.client_socket.getsockname()
+        cmd = '/forward_file "{}" "({}, {})"'.format(
+            src, repr(target_addr[0]), target_addr[1]
+        )
+        forwarder.forward_file_console(cmd)
+        received = target_recv / src.name
+        assert wait_until(
+            lambda: received.exists() and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port],
+            timeout=15,
+        )
+        listener_port = borrowed[0][0]
+        assert server.min_port <= listener_port <= server.max_port
+        assert listener_port in released
+        assert _assert_receive_announcements(
+            server, announcements, accepted, allow_extra=True
+        ) == [listener_port]
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        if forwarder is not None:
+            forwarder.close()
+        if target is not None:
+            target.close()
+
+
+def test_forward_relay_manual_upload_not_connected_releases_listener(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = None
+    uploader_waiting = threading.Event()
+    release_uploader = threading.Event()
+    upload = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "idle_forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "idle_forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+
+        def blocking_upload(*args, **kwargs):
+            uploader_waiting.set()
+            assert release_uploader.wait(timeout=20)
+            return False
+
+        monkeypatch.setattr(forwarder, "file_transfer_mode", blocking_upload)
+        src = tmp_path / "forward_not_connected.bin"
+        src.write_bytes(b"never connected\n" * 128)
+        target_addr = target.client_socket.getsockname()
+        cmd = '/forward_file "{}" "({}, {})"'.format(
+            src, repr(target_addr[0]), target_addr[1]
+        )
+        upload = background_call(forwarder.forward_file_console, cmd)
+        assert wait_until(lambda: announcements, timeout=10)
+        assert uploader_waiting.wait(timeout=10)
+        assert wait_until(lambda: len(borrowed) == 1, timeout=10)
+        listener_port = borrowed[0][0]
+        assert announcements[0][0] == listener_port
+        forwarder.close()
+        release_uploader.set()
+        assert wait_until(
+            lambda: borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port],
+            timeout=15,
+        )
+        assert listener_port in released
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+        assert not (target_recv / src.name).exists()
+    finally:
+        release_uploader.set()
+        if forwarder is not None:
+            forwarder.close()
+        if upload is not None:
+            try:
+                upload.result(timeout=10)
+            except Exception:
+                pass
+        if target is not None:
+            target.close()
+
+
+def test_forward_relay_manual_one_to_many_skips_departed_target(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target_a = target_b = departed = forwarder = None
+    try:
+        target_a, recv_a = _connected_file_client(
+            server, tmp_path, "forward_target_a"
+        )
+        target_b, recv_b = _connected_file_client(
+            server, tmp_path, "forward_target_b"
+        )
+        departed, departed_recv = _connected_file_client(
+            server, tmp_path, "forward_departed"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "forward_source_many"
+        )
+        departed_addr = departed.client_socket.getsockname()
+        departed.close()
+        departed = None
+        assert wait_until(
+            lambda: departed_addr not in server.clients, timeout=5
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        src = tmp_path / "forward_many.bin"
+        payload = b"manual forward fanout\n" * 512
+        src.write_bytes(payload)
+        target_a_addr = target_a.client_socket.getsockname()
+        target_b_addr = target_b.client_socket.getsockname()
+        cmd = '/forward_file "{}" "({}, {})" "({}, {})" "({}, {})"'.format(
+            src,
+            repr(target_a_addr[0]),
+            target_a_addr[1],
+            repr(target_b_addr[0]),
+            target_b_addr[1],
+            repr(departed_addr[0]),
+            departed_addr[1],
+        )
+        forwarder.forward_file_console(cmd)
+        for received in (recv_a / src.name, recv_b / src.name):
+            assert wait_until(
+                lambda received=received: received.exists()
+                and received.read_bytes() == payload,
+                timeout=20,
+            )
+        assert not (departed_recv / src.name).exists()
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port],
+            timeout=15,
+        )
+        listener_port = borrowed[0][0]
+        assert listener_port in released
+        assert _assert_receive_announcements(
+            server, announcements, accepted, allow_extra=True
+        ) == [listener_port]
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        for client in (forwarder, departed, target_b, target_a):
+            if client is not None:
+                client.close()
+
+
+def test_forward_relay_manual_concurrent_relays_hold_distinct_listeners(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    clients = []
+    try:
+        target_a, recv_a = _connected_file_client(
+            server, tmp_path, "concurrent_target_a"
+        )
+        clients.append(target_a)
+        target_b, recv_b = _connected_file_client(
+            server, tmp_path, "concurrent_target_b"
+        )
+        clients.append(target_b)
+        forwarder_a, _ = _connected_file_client(
+            server, tmp_path, "concurrent_source_a"
+        )
+        clients.append(forwarder_a)
+        forwarder_b, _ = _connected_file_client(
+            server, tmp_path, "concurrent_source_b"
+        )
+        clients.append(forwarder_b)
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        src_a = tmp_path / "concurrent_a.bin"
+        src_b = tmp_path / "concurrent_b.bin"
+        payload_a = b"concurrent forward a\n" * 512
+        payload_b = b"concurrent forward b\n" * 512
+        src_a.write_bytes(payload_a)
+        src_b.write_bytes(payload_b)
+        target_a_addr = target_a.client_socket.getsockname()
+        target_b_addr = target_b.client_socket.getsockname()
+        cmd_a = '/forward_file "{}" "({}, {})"'.format(
+            src_a, repr(target_a_addr[0]), target_a_addr[1]
+        )
+        cmd_b = '/forward_file "{}" "({}, {})"'.format(
+            src_b, repr(target_b_addr[0]), target_b_addr[1]
+        )
+        upload_a = background_call(forwarder_a.forward_file_console, cmd_a)
+        upload_b = background_call(forwarder_b.forward_file_console, cmd_b)
+        upload_a.result(timeout=30)
+        upload_b.result(timeout=30)
+        for received, payload in (
+            (recv_a / src_a.name, payload_a),
+            (recv_b / src_b.name, payload_b),
+        ):
+            assert wait_until(
+                lambda received=received, payload=payload: received.exists()
+                and received.read_bytes() == payload,
+                timeout=20,
+            )
+        assert wait_until(
+            lambda: len(borrowed) == 2
+            and all(loan.port is None for _port, loan in borrowed),
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port],
+            timeout=15,
+        )
+        announced = _assert_receive_announcements(
+            server, announcements, accepted, allow_extra=True
+        )
+        assert len(announced) == 2
+        assert len(set(announced)) == 2
+        assert set(announced) == {port for port, _loan in borrowed}
+        assert set(announced) <= set(released)
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        for client in clients:
+            client.close()
+
+
+def test_forward_relay_manual_replay_uses_and_releases_listener_loan(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "resume_forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "resume_forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        src = tmp_path / "forward_resume.bin"
+        payload = b"manual forward resume\n" * 2048
+        src.write_bytes(payload)
+        target_addr = target.client_socket.getsockname()
+        forwarder_addr = forwarder.client_socket.getsockname()
+        fid = 302
+        tfid = 304
+        partial = target_recv / src.name
+        partial.write_bytes(payload[:2048])
+        target.file_recv_progress[tfid] = [
+            2048,
+            len(payload),
+            None,
+            str(partial),
+            forwarder_addr,
+        ]
+        upload_key = ((forwarder.host, forwarder.port), fid)
+        forwarder.file_upload_progress[upload_key] = [
+            0,
+            len(payload),
+            None,
+            str(src),
+            target_addr,
+        ]
+        assert server._register_fid_route(
+            fid, forwarder_addr, {target_addr: tfid}
+        ) is not None
+        assert target._request_resumes() == 1
+        assert wait_until(
+            lambda: partial.stat().st_size == len(payload)
+            and partial.read_bytes() == payload,
+            timeout=25,
+        )
+        assert wait_until(lambda: tfid not in target.file_recv_progress, timeout=10)
+        assert wait_until(
+            lambda: upload_key not in forwarder.file_upload_progress, timeout=10
+        )
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port],
+            timeout=15,
+        )
+        listener_port = borrowed[0][0]
+        assert listener_port in released
+        assert _assert_receive_announcements(
+            server, announcements, accepted, allow_extra=True
+        ) == [listener_port]
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        if forwarder is not None:
+            forwarder.close()
+        if target is not None:
+            target.close()
+
+
+def test_forward_relay_manual_fixed_allocator_falls_back_and_returns_original(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = blocker = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "fixed_forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "fixed_forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind((server.host, 0))
+        blocker.listen(1)
+        fixed_port = blocker.getsockname()[1]
+        monkeypatch.setattr(server, "palloc", lambda: fixed_port)
+        src = tmp_path / "fixed_forward.bin"
+        payload = b"fixed allocator forward\n" * 256
+        src.write_bytes(payload)
+        target_addr = target.client_socket.getsockname()
+        cmd = '/forward_file "{}" "({}, {})"'.format(
+            src, repr(target_addr[0]), target_addr[1]
+        )
+        forwarder.forward_file_console(cmd)
+        received = target_recv / src.name
+        assert wait_until(
+            lambda: received.exists() and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(lambda: len(borrowed) == 1, timeout=15)
+        borrowed_port, loan = borrowed[0]
+        assert borrowed_port == fixed_port
+        assert loan.port is None
+        assert released == [fixed_port]
+        assert server.all_allocated_ports_list == [server.port]
+        assert len(announcements) == 1
+        actual_port, _fid = announcements[0]
+        assert actual_port != fixed_port
+        assert actual_port in {
+            local for local, _peer in accepted if local is not None
+        }
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        if forwarder is not None:
+            forwarder.close()
+        if target is not None:
+            target.close()
+        if blocker is not None:
+            blocker.close()
+
+
+def test_forward_relay_manual_bind_race_reborrows_actual_upstream_port(
+    manual_forward_server, monkeypatch
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = thief = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "raced_forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "raced_forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_accepted_peers(monkeypatch)
+        unrelated = server.palloc()
+        thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        original_alloc = server.palloc
+        loans = []
+
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        src = tmp_path / "raced_forward.bin"
+        payload = b"manual forward bind race\n" * 256
+        src.write_bytes(payload)
+        target_addr = target.client_socket.getsockname()
+        cmd = '/forward_file "{}" "({}, {})"'.format(
+            src, repr(target_addr[0]), target_addr[1]
+        )
+        forwarder.forward_file_console(cmd)
+        received = target_recv / src.name
+        assert wait_until(
+            lambda: received.exists() and received.read_bytes() == payload,
+            timeout=20,
+        )
+        assert wait_until(lambda: len(loans) >= 2, timeout=15)
+        assert wait_until(
+            lambda: len(borrowed) == 1 and borrowed[0][1].port is None,
+            timeout=15,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port, unrelated],
+            timeout=15,
+        )
+        assert loans[0] == borrowed[0][0]
+        assert len(set(loans)) == len(loans)
+        assert all(server.min_port <= port <= server.max_port for port in loans)
+        assert set(loans) <= set(released)
+        assert _assert_receive_announcements(
+            server, announcements, accepted, allow_extra=True
+        ) == [loans[-1]]
+        assert loans[0] not in [port for port, _fid in announcements]
+        assert loans[-1] in {
+            local for local, _peer in accepted if local is not None
+        }
+        assert wait_until(lambda: not server._forward_relays, timeout=15)
+    finally:
+        if thief is not None:
+            thief.close()
+        if unrelated in server.all_allocated_ports_list:
+            server.pfree(unrelated)
+        if forwarder is not None:
+            forwarder.close()
+        if target is not None:
+            target.close()
