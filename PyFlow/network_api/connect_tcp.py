@@ -4945,10 +4945,17 @@ class TCP_Server_Base:  # TCP server class
         loan = _ServerPortLoan(self)
         client_sock = None
         stop_event = threading.Event()
+        cleanup_done = threading.Event()
+        published = False
 
         def receiver():
             """Handle the operation."""
             try:
+                with self._port_loan_condition:
+                    while not published and not self._stopped:
+                        self._port_loan_condition.wait()
+                    if not published:
+                        return
                 while not stop_event.is_set():
                     try:
                         client_sock.settimeout(1.0)
@@ -4962,7 +4969,10 @@ class TCP_Server_Base:  # TCP server class
                     except:
                         break
             finally:
-                client_sock.close()
+                try:
+                    client_sock.close()
+                finally:
+                    cleanup_done.set()
 
         try:
             if bind_port is None:
@@ -4992,6 +5002,17 @@ class TCP_Server_Base:  # TCP server class
             else:
                 client_sock.close()
             raise
+        with self._port_loan_condition:
+            if not self._stopped:
+                published = True
+                self._port_loan_condition.notify_all()
+                delivered = True
+            else:
+                delivered = False
+        if not delivered:
+            cleanup_done.wait()
+            recv_thread.join()
+            raise RuntimeError("Server has stopped")
         return client_sock, recv_thread, stop_event
 
     def broadcast(
