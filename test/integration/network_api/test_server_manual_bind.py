@@ -1929,6 +1929,111 @@ def test_stopped_server_rejects_bound_socket(make_server):
     assert not Path(server.port_temp_info_path).exists()
 
 
+def test_stopped_server_rejects_bound_socket_before_fixed_hook(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind((server.host, 0))
+    blocker.listen(1)
+    fixed_port = blocker.getsockname()[1]
+    hook_calls = []
+    bind_calls = []
+
+    def hook():
+        hook_calls.append(fixed_port)
+        return fixed_port
+
+    real_bind = connect_tcp_module._try_manual_bind
+
+    def count_bind(sock, host, port):
+        bind_calls.append(port)
+        return real_bind(sock, host, port)
+
+    monkeypatch.setattr(server, "palloc", hook)
+    monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", count_bind)
+    try:
+        server.stop()
+        with pytest.raises(RuntimeError):
+            server.create_bound_socket()
+        assert hook_calls == []
+        assert bind_calls == []
+        assert server.all_allocated_ports_list == [server.port]
+        assert not Path(server.port_temp_info_path).exists()
+    finally:
+        blocker.close()
+
+
+def test_bound_socket_stops_during_hook_without_binding_or_leaking_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    original_alloc = server.palloc
+    hook_calls = []
+    bind_calls = []
+    hook_returned = [False]
+
+    def hook():
+        hook_calls.append(True)
+        port = original_alloc()
+        server.stop()
+        hook_returned[0] = True
+        return port
+
+    real_bind = connect_tcp_module._try_manual_bind
+
+    def count_bind(sock, host, port):
+        if hook_returned[0]:
+            bind_calls.append(port)
+        return real_bind(sock, host, port)
+
+    monkeypatch.setattr(server, "palloc", hook)
+    monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", count_bind)
+    with pytest.raises(RuntimeError):
+        server.create_bound_socket()
+    assert hook_calls == [True]
+    assert bind_calls == []
+    assert len(releases) == 1
+    assert server.all_allocated_ports_list == [server.port]
+    assert not Path(server.port_temp_info_path).exists()
+
+
+def test_bound_socket_stops_during_fixed_hook_before_binding(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind((server.host, 0))
+    blocker.listen(1)
+    fixed_port = blocker.getsockname()[1]
+    hook_calls = []
+    bind_calls = []
+
+    def hook():
+        hook_calls.append(True)
+        server.stop()
+        return fixed_port
+
+    real_bind = connect_tcp_module._try_manual_bind
+
+    def count_bind(sock, host, port):
+        bind_calls.append(port)
+        return real_bind(sock, host, port)
+
+    monkeypatch.setattr(server, "palloc", hook)
+    monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", count_bind)
+    try:
+        with pytest.raises(RuntimeError):
+            server.create_bound_socket()
+        assert hook_calls == [True]
+        assert bind_calls == []
+        assert server.all_allocated_ports_list == [server.port]
+        assert not Path(server.port_temp_info_path).exists()
+    finally:
+        blocker.close()
+
+
 def test_bound_socket_survives_server_stop_until_close(make_server):
     server = make_server(_free_manual_range_base())
     sock = server.create_bound_socket()
