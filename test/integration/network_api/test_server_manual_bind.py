@@ -104,6 +104,26 @@ def _observe_pfree(server, monkeypatch):
     return releases
 
 
+def _reporting_handler(finished):
+    def handler(conn, _addr):
+        try:
+            with conn:
+                conn.sendall(f"{conn.getsockname()[1]}\n".encode("ascii"))
+                conn.recv(1)
+        finally:
+            finished.set()
+
+    return handler
+
+
+def _connect_and_read_reported_port(port, finished):
+    with socket.create_connection(("127.0.0.1", port), timeout=2.0) as peer:
+        with peer.makefile("rb") as stream:
+            reported = int(stream.readline())
+    assert finished.wait(2.0)
+    return reported
+
+
 @pytest.fixture
 def make_server(isolated_tcp_files):
     servers = []
@@ -1538,3 +1558,260 @@ def test_bound_socket_reborrow_waits_when_all_ports_are_busy(
         thief.close()
         high_sock.close()
         low_sock.close()
+
+
+@pytest.mark.parametrize("pass_none", [False, True], ids=["omitted", "none"])
+def test_temporary_server_manual_omitted_or_none_borrows(
+    make_server, monkeypatch, pass_none
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    finished = threading.Event()
+    if pass_none:
+        bound, thread, stop = server.create_temporary_server(
+            _reporting_handler(finished), port=None
+        )
+    else:
+        bound, thread, stop = server.create_temporary_server(
+            _reporting_handler(finished)
+        )
+    try:
+        assert server.min_port <= bound <= server.max_port
+        assert 0 < bound != server.port
+        assert bound in server.all_allocated_ports_list
+        assert _connect_and_read_reported_port(bound, finished) == bound
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert bound not in server.all_allocated_ports_list
+    assert releases == [bound]
+    assert Path(server.port_temp_info_path).exists()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind((server.host, bound))
+
+
+def test_temporary_server_manual_explicit_zero_does_not_borrow(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    called = []
+
+    def unexpected():
+        called.append(True)
+        return 0
+
+    monkeypatch.setattr(server, "palloc", unexpected)
+    finished = threading.Event()
+    bound, thread, stop = server.create_temporary_server(
+        _reporting_handler(finished), port=0
+    )
+    try:
+        assert bound > 0
+        assert called == []
+        assert bound not in server.all_allocated_ports_list
+        assert _connect_and_read_reported_port(bound, finished) == bound
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert releases == []
+    assert server.all_allocated_ports_list == [server.port]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind((server.host, bound))
+
+
+def test_temporary_server_explicit_borrowed_port_keeps_caller_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    caller_port = server.palloc()
+    releases = _observe_pfree(server, monkeypatch)
+    called = []
+
+    def unexpected():
+        called.append(True)
+        return 0
+
+    monkeypatch.setattr(server, "palloc", unexpected)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+        blocker.bind((server.host, caller_port))
+        blocker.listen(1)
+        with pytest.raises(OSError):
+            server.create_temporary_server(lambda *args: None, port=caller_port)
+    assert called == []
+    assert releases == []
+    assert caller_port in server.all_allocated_ports_list
+    finished = threading.Event()
+    bound, thread, stop = server.create_temporary_server(
+        _reporting_handler(finished), port=caller_port
+    )
+    try:
+        assert bound == caller_port
+        assert _connect_and_read_reported_port(bound, finished) == bound
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert releases == []
+    assert caller_port in server.all_allocated_ports_list
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind((server.host, caller_port))
+    server.pfree(caller_port)
+
+
+def test_temporary_server_conflict_reborrows_and_keeps_unrelated_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    unrelated = server.palloc()
+    rows = _rows(server)
+    releases = _observe_pfree(server, monkeypatch)
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    original_alloc = server.palloc
+    loans = []
+
+    def raced():
+        port = original_alloc()
+        if port and not loans:
+            thief.bind((server.host, port))
+            thief.listen(1)
+        loans.append(port)
+        return port
+
+    monkeypatch.setattr(server, "palloc", raced)
+    finished = threading.Event()
+    thread = None
+    stop = None
+    first = second = None
+    try:
+        bound, thread, stop = server.create_temporary_server(
+            _reporting_handler(finished)
+        )
+        assert len(loans) == 2
+        first, second = loans
+        assert first != second == bound
+        assert server.min_port <= first <= server.max_port
+        assert server.min_port <= second <= server.max_port
+        assert 0 < second != server.port
+        assert releases == [first]
+        assert unrelated in server.all_allocated_ports_list
+        assert second in server.all_allocated_ports_list
+        assert _rows(server) == rows
+        assert _connect_and_read_reported_port(bound, finished) == bound
+    finally:
+        if stop is not None:
+            stop.set()
+        if thread is not None:
+            thread.join(timeout=5)
+        thief.close()
+    assert thread is not None and not thread.is_alive()
+    assert releases == [first, second]
+    assert unrelated in server.all_allocated_ports_list
+    assert second not in server.all_allocated_ports_list
+    assert _rows(server) == rows
+    server.pfree(unrelated)
+
+
+@pytest.mark.parametrize(
+    "stage", ["socket", "bind", "listen", "thread-start"]
+)
+def test_temporary_server_startup_failures_release_borrowed_loan(
+    make_server, monkeypatch, stage
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    real_socket = socket.socket
+    original_alloc = server.palloc
+
+    def fail_bind(sock, host, port):
+        raise OSError(errno.EIO, "injected bind failure")
+
+    if stage == "socket":
+        def fail_socket(*args, **kwargs):
+            raise OSError(errno.EIO, "injected socket failure")
+
+        def borrow_then_fail():
+            port = original_alloc()
+            monkeypatch.setattr(connect_tcp_module.socket, "socket", fail_socket)
+            return port
+
+        monkeypatch.setattr(server, "palloc", borrow_then_fail)
+    elif stage == "bind":
+        def borrow_then_fail_bind():
+            port = original_alloc()
+            monkeypatch.setattr(connect_tcp_module, "_try_manual_bind", fail_bind)
+            return port
+
+        monkeypatch.setattr(server, "palloc", borrow_then_fail_bind)
+    elif stage == "listen":
+        class FailListen(real_socket):
+            def listen(self, backlog=0):
+                raise OSError(errno.EIO, "injected listen failure")
+
+        monkeypatch.setattr(connect_tcp_module.socket, "socket", FailListen)
+    else:
+        def fail_start(_thread):
+            raise OSError(errno.EIO, "injected thread start failure")
+
+        monkeypatch.setattr(threading.Thread, "start", fail_start)
+    with pytest.raises(OSError) as caught:
+        server.create_temporary_server(lambda *args: None)
+    assert caught.value.errno == errno.EIO
+    assert len(releases) == 1
+    port = releases[0]
+    assert server.all_allocated_ports_list == [server.port]
+    assert Path(server.port_temp_info_path).exists()
+    with real_socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind((server.host, port))
+
+
+def test_temporary_server_accept_failure_releases_borrowed_loan(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    releases = _observe_pfree(server, monkeypatch)
+    real_socket = socket.socket
+
+    class FailAccept(real_socket):
+        def accept(self):
+            raise OSError(errno.EIO, "injected accept failure")
+
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", FailAccept)
+    port, thread, stop = server.create_temporary_server(lambda *args: None)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert not stop.is_set()
+    assert releases == [port]
+    assert port not in server.all_allocated_ports_list
+    assert server.all_allocated_ports_list == [server.port]
+    assert Path(server.port_temp_info_path).exists()
+    with real_socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.bind((server.host, port))
+
+
+def test_temporary_server_manual_listener_uses_exclusive_bind(
+    make_server, monkeypatch
+):
+    server = make_server(_free_manual_range_base())
+    real_socket = socket.socket
+    created = []
+
+    class RecordingSocket(real_socket):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(connect_tcp_module.socket, "socket", RecordingSocket)
+    port, thread, stop = server.create_temporary_server(lambda *args: None)
+    try:
+        open_sockets = [sock for sock in created if sock.fileno() != -1]
+        assert len(open_sockets) == 1
+        listener = open_sockets[0]
+        assert listener.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) == 0
+        assert listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()

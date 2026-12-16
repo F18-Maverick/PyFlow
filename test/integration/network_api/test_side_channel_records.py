@@ -206,12 +206,14 @@ def test_temporary_server_borrow_failure_creates_no_socket(pair, monkeypatch, fa
 def test_temporary_server_explicit_port_skips_allocator(pair, monkeypatch, requested):
     server, _, _ = pair
     called = []
+    released = []
 
     def unexpected():
         called.append(True)
         return 12345
 
     monkeypatch.setattr(server, "palloc", unexpected)
+    monkeypatch.setattr(server, "pfree", released.append)
     port = free_port() if requested == "fixed" else 0
     bound, thread, stop = server.create_temporary_server(
         lambda conn, addr: conn.close(), port=port
@@ -225,3 +227,4 @@ def test_temporary_server_explicit_port_skips_allocator(pair, monkeypatch, reque
         stop.set()
         thread.join(timeout=5)
     assert not thread.is_alive()
+    assert released == []
