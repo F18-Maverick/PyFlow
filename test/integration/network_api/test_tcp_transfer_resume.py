@@ -905,6 +905,196 @@ def test_server_ack_failure_keeps_received_file_until_eof_confirmation(
         _close_socket_workers(server, clients, workers)
 
 
+def test_manual_server_upload_resumes_after_a_reconnect(tmp_path, monkeypatch):
+    server = _start_server(
+        tmp_path,
+        is_hand_alloc_port=True,
+        max_clients=4,
+        port_add_step=1,
+        port_range_num=4,
+    )
+    server_recv = tmp_path / "server_recv"
+    server_recv.mkdir()
+    server.file_transfer_dir = str(server_recv)
+    borrowed = []
+    real_borrow = server._borrow_transfer_port
+
+    def observe_borrow():
+        port, loan = real_borrow()
+        borrowed.append((port, loan))
+        return port, loan
+
+    monkeypatch.setattr(server, "_borrow_transfer_port", observe_borrow)
+    client = None
+    try:
+        src = tmp_path / "payload.bin"
+        payload = os.urandom(256 * 1024)
+        src.write_bytes(payload)
+        fid = 100
+        client = TCP_Client_Base(
+            host="127.0.0.1",
+            port=server.port,
+            client_host="127.0.0.1",
+            client_port=free_port(),
+            is_extend_command=True,
+            is_input_command_in_console=False,
+            is_enable_encrypto=False,
+            is_auto_reconnect=True,
+        )
+        _isolate(client, tmp_path, "client")
+        threading.Thread(target=client.start_TCP_client, daemon=True).start()
+        assert wait_until(lambda: client.running and client.client_socket is not None)
+        client_addr = client.client_socket.getsockname()
+        assert wait_until(lambda: client_addr in server.clients, timeout=10)
+        resumes = []
+
+        def observe_resume(_peer, message):
+            if isinstance(message, str) and message.startswith("/resume_trans "):
+                resumes.append(connect_tcp.parse_resume_command(message))
+
+        client.add_message_listener(observe_resume)
+        transfer_port, _stamp = request_transfer_listener(
+            client, server, f"/file {shlex.quote(str(src))} {fid}"
+        )
+        client.pause_trans(fid, trans_type=0, direction=0)
+        sender = threading.Thread(
+            target=client.file_transfer_mode,
+            args=(str(src), "127.0.0.1", transfer_port, 0),
+            kwargs={
+                "fid": fid,
+                "peer": (server.host, server.port),
+                "control_socket": client.client_socket,
+                "crypto": _stamp,
+            },
+            daemon=True,
+        )
+        sender.start()
+        assert wait_until(lambda: server.file_recv_progress.get(fid))
+        partial = server_recv / "payload.bin"
+        half = len(payload) // 2
+        with open(partial, "wb") as f:
+            f.write(payload[:half])
+        dead_socket = client.client_socket
+        server_side = server.clients[client_addr]["socket"]
+        server_side.shutdown(2)
+        server_side.close()
+        assert wait_until(lambda: dead_socket.fileno() == -1, timeout=20)
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_side)
+        assert wait_until(
+            lambda: partial.exists()
+            and partial.stat().st_size == len(payload)
+            and partial.read_bytes() == payload,
+            timeout=30,
+        )
+        assert wait_until(lambda: fid not in server.file_recv_progress, timeout=10)
+        assert wait_until(
+            lambda: ((client.host, client.port), fid) not in client.file_upload_progress,
+            timeout=10,
+        )
+        client.start_trans(fid, trans_type=0, direction=0)
+        sender.join(timeout=10)
+        assert wait_until(
+            lambda: any(
+                request is not None
+                and request[0] == fid
+                and request[1] == half
+                for request in resumes
+            ),
+            timeout=10,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port], timeout=10
+        )
+        assert borrowed and all(loan.port is None for _port, loan in borrowed)
+    finally:
+        if client is not None:
+            client.close()
+        server.stop()
+
+
+def test_manual_server_download_resumes_after_reconnect(tmp_path, monkeypatch):
+    server = _start_server(
+        tmp_path,
+        is_hand_alloc_port=True,
+        max_clients=4,
+        port_add_step=1,
+        port_range_num=4,
+    )
+    borrowed = []
+    real_borrow = server._borrow_transfer_port
+
+    def observe_borrow():
+        port, loan = real_borrow()
+        borrowed.append((port, loan))
+        return port, loan
+
+    monkeypatch.setattr(server, "_borrow_transfer_port", observe_borrow)
+    recv_dir = tmp_path / "client_recv"
+    recv_dir.mkdir()
+    client = None
+    try:
+        src = tmp_path / "payload.bin"
+        payload = os.urandom(32 * 1024 * 1024)
+        src.write_bytes(payload)
+        client = TCP_Client_Base(
+            host="127.0.0.1",
+            port=server.port,
+            client_host="127.0.0.1",
+            client_port=free_port(),
+            is_extend_command=True,
+            is_input_command_in_console=False,
+            is_enable_encrypto=False,
+            is_auto_reconnect=True,
+        )
+        _isolate(client, tmp_path, "client")
+        client.file_transfer_dir = str(recv_dir)
+        threading.Thread(target=client.start_TCP_client, daemon=True).start()
+        assert wait_until(lambda: client.running and client.client_socket is not None)
+        client_addr = client.client_socket.getsockname()
+        assert wait_until(lambda: client_addr in server.clients, timeout=10)
+        partial = recv_dir / src.name
+        alloc = server._fid_alloc
+        with alloc._lock:
+            fid = ((alloc._counter + 1) << 32) | (alloc._epoch << 1)
+        upload_key = (client_addr, fid)
+        assert server.pause_trans(fid, client_addr, trans_type=0, direction=0) is False
+        server.file_transfer_server_recv_client_start_thread(
+            "/file {} {}".format(shlex.quote(str(src)), shlex.quote(repr(client_addr)))
+        )
+        assert wait_until(lambda: server.file_upload_progress.get(upload_key), timeout=30)
+        assert wait_until(lambda: partial.exists(), timeout=20)
+        half = len(payload) // 2
+        partial.write_bytes(payload[:half])
+        dead_leg = server._active_transfer_sockets.get(upload_key)
+        assert dead_leg is not None
+        dead_socket = client.client_socket
+        server_sock = server.clients[client_addr]["socket"]
+        server_sock.shutdown(2)
+        server_sock.close()
+        assert wait_until(lambda: dead_socket.fileno() == -1, timeout=20)
+        assert wait_until(lambda: dead_leg.fileno() == -1, timeout=10)
+        assert wait_until(
+            lambda: server._active_transfer_sockets.get(upload_key) is not dead_leg,
+            timeout=20,
+        )
+        server.start_trans(fid, client_addr, trans_type=0, direction=0)
+        _wait_for_fixed_port_reconnect(server, client, client_addr, dead_socket, server_sock)
+        assert wait_until(
+            lambda: partial.exists()
+            and partial.stat().st_size == len(payload)
+            and partial.read_bytes() == payload,
+            timeout=30,
+        )
+        assert wait_until(
+            lambda: server.all_allocated_ports_list == [server.port], timeout=10
+        )
+        assert borrowed and all(loan.port is None for _port, loan in borrowed)
+    finally:
+        if client is not None:
+            client.close()
+        server.stop()
+
+
 def test_download_resumes_from_the_partial_file(tmp_path):
     """The receiver drives a resume of a file the server was sending.
 
