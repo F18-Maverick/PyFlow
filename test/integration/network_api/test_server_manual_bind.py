@@ -5132,6 +5132,105 @@ def test_receive_announcement_assertion_matches_exact_server_accepts():
             _assert_receive_announcements(server, announcements, accepted)
 
 
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_forward_relay_reborrow_waits_when_all_ports_are_busy(
+    manual_forward_server, monkeypatch, outcome
+):
+    server, tmp_path = manual_forward_server
+    target = forwarder = thief = None
+    pending = None
+    try:
+        target, target_recv = _connected_file_client(
+            server, tmp_path, "blocked_forward_target"
+        )
+        forwarder, _ = _connected_file_client(
+            server, tmp_path, "blocked_forward_source"
+        )
+        borrowed = _observe_transfer_borrows(server, monkeypatch)
+        released = _observe_pfree(server, monkeypatch)
+        announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+        accepted = _record_server_accepts(monkeypatch, server)
+        waiting = _observe_loan_waits(server, monkeypatch)
+        original_alloc = server.palloc
+        loans = []
+        blockers = []
+        thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+                for candidate in range(
+                    server.min_port, server.max_port + 1, server.port_add_step
+                ):
+                    if candidate in (server.port, port):
+                        continue
+                    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    blocker.bind((server.host, candidate))
+                    blocker.listen(1)
+                    blockers.append(blocker)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        src = tmp_path / "blocked_forward.bin"
+        payload = b"blocked forward replacement\n" * 256
+        src.write_bytes(payload)
+        target_addr = target.client_socket.getsockname()
+        command = '/forward_file "{}" "({}, {})"'.format(
+            src, repr(target_addr[0]), target_addr[1]
+        )
+        pending = background_call(forwarder.forward_file_console, command)
+        assert waiting.wait(2.0)
+        received = target_recv / src.name
+        if outcome == "space-freed":
+            blockers.pop().close()
+            assert wait_until(
+                lambda: received.exists() and received.read_bytes() == payload,
+                timeout=20,
+            )
+            assert wait_until(lambda: len(loans) >= 2, timeout=10)
+            assert wait_until(lambda: not server._forward_relays, timeout=15)
+            assert wait_until(lambda: released == loans, timeout=5)
+            assert all(server.min_port <= port <= server.max_port for port in released)
+            assert _assert_receive_announcements(
+                server, announcements, accepted
+            ) == [loans[-1]]
+            assert loans[0] not in [port for port, _fid in announcements]
+        elif outcome == "stop":
+            server.stop()
+            assert not received.exists()
+            assert released == [loans[0]]
+            assert not Path(server.port_temp_info_path).exists()
+        else:
+            floor = server.max_port + 1
+            monkeypatch.setattr(
+                connect_tcp_module,
+                "_first_unprivileged_port",
+                lambda host: floor,
+            )
+            assert wait_until(
+                lambda: released == [loans[0]] and not server._forward_relays,
+                timeout=5,
+            )
+            assert not received.exists()
+            assert not server._stopped
+            assert Path(server.port_temp_info_path).exists()
+    finally:
+        if pending is not None and not pending.done():
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+        if thief is not None:
+            thief.close()
+        if forwarder is not None:
+            forwarder.close()
+        if target is not None:
+            target.close()
+
+
 def test_forward_relay_manual_upload_not_connected_releases_listener(
     manual_forward_server, monkeypatch
 ):
