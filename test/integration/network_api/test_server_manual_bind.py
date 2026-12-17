@@ -2559,6 +2559,77 @@ def test_temporary_server_conflict_reborrows_and_keeps_unrelated_loan(
     server.pfree(unrelated)
 
 
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_temporary_server_reborrow_waits_when_all_ports_are_busy(
+    make_server, monkeypatch, outcome
+):
+    high, low_sock, high_sock = _bind_free_pair()
+    low_sock.close()
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    pending = created = None
+    try:
+        floor = [high - 1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        releases = _observe_pfree(server, monkeypatch)
+        waiting = _observe_loan_waits(server, monkeypatch)
+        original_alloc = server.palloc
+        loans = []
+
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        pending = background_call(server.create_temporary_server, lambda *args: None)
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        if outcome == "space-freed":
+            high_sock.close()
+            created = pending.result(timeout=5.0)
+            bound_port, thread, stop = created
+            assert bound_port == high
+            assert releases == [high - 1]
+            stop.set()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+            assert releases == [high - 1, high]
+            assert server.all_allocated_ports_list == [server.port]
+        elif outcome == "stop":
+            server.stop()
+            with pytest.raises(RuntimeError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert server.all_allocated_ports_list == [server.port]
+            assert not Path(server.port_temp_info_path).exists()
+        else:
+            floor[0] = high + 1
+            with pytest.raises(PermissionError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert not server._stopped
+            assert server.all_allocated_ports_list == [server.port]
+            assert Path(server.port_temp_info_path).exists()
+    finally:
+        if created is not None:
+            created[2].set()
+            created[1].join(timeout=5)
+        if pending is not None and not pending.done():
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+        thief.close()
+        high_sock.close()
+        low_sock.close()
+
+
 @pytest.mark.parametrize(
     "stage", ["socket", "bind", "listen", "thread-start"]
 )
@@ -3006,6 +3077,91 @@ def test_temporary_client_conflict_reborrows_and_keeps_unrelated_loan(
     server.pfree(unrelated)
     assert server.all_allocated_ports_list == [server.port]
     assert _rows(server) == rows
+
+
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_temporary_client_reborrow_waits_when_all_ports_are_busy(
+    make_server, monkeypatch, outcome
+):
+    high, low_sock, high_sock = _bind_free_pair()
+    low_sock.close()
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener = _loopback_listener()
+    pending = created = peer = None
+    try:
+        floor = [high - 1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        server = make_server(high - 3, max_clients=1, port_range_num=2)
+        releases = _observe_pfree(server, monkeypatch)
+        waiting = _observe_loan_waits(server, monkeypatch)
+        original_alloc = server.palloc
+        loans = []
+
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        pending = background_call(
+            server.create_temporary_client,
+            "127.0.0.1",
+            listener.getsockname()[1],
+        )
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        if outcome == "space-freed":
+            high_sock.close()
+            created = pending.result(timeout=5.0)
+            sock, worker, stop = created
+            peer, _ = listener.accept()
+            peer.settimeout(2.0)
+            port = sock.getsockname()[1]
+            assert port == high
+            assert releases == [high - 1]
+            assert high in server.all_allocated_ports_list
+            sock.sendall(b"C")
+            assert peer.recv(1) == b"C"
+        elif outcome == "stop":
+            server.stop()
+            with pytest.raises(RuntimeError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert server.all_allocated_ports_list == [server.port]
+            assert not Path(server.port_temp_info_path).exists()
+        else:
+            floor[0] = high + 1
+            with pytest.raises(PermissionError):
+                pending.result(timeout=3.0)
+            assert releases == [high - 1]
+            assert not server._stopped
+            assert server.all_allocated_ports_list == [server.port]
+            assert Path(server.port_temp_info_path).exists()
+    finally:
+        if created is not None:
+            created[2].set()
+            created[0].close()
+            created[1].join(timeout=5)
+        if peer is not None:
+            peer.close()
+        if pending is not None and not pending.done():
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+        listener.close()
+        thief.close()
+        high_sock.close()
+        low_sock.close()
+    if created is not None:
+        assert not created[1].is_alive()
+        assert releases == [high - 1, high]
+        assert server.all_allocated_ports_list == [server.port]
 
 
 @pytest.mark.parametrize("stage", ["socket", "bind", "connect", "thread-start"])
@@ -3760,6 +3916,107 @@ def test_file_outbound_manual_bind_race_reborrows_actual_port(
     assert server.all_allocated_ports_list == [server.port]
 
 
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_file_send_reborrow_waits_when_all_ports_are_busy(
+    manual_file_pair, monkeypatch, outcome
+):
+    server, client, recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    accepted = _record_accepted_peers(monkeypatch)
+    waiting = _observe_loan_waits(server, monkeypatch)
+    original_alloc = server.palloc
+    loans = []
+    blockers = []
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    pending = None
+    try:
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+                for candidate in range(
+                    server.min_port, server.max_port + 1, server.port_add_step
+                ):
+                    if candidate in (server.port, port):
+                        continue
+                    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    blocker.bind((server.host, candidate))
+                    blocker.listen(1)
+                    blockers.append(blocker)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        src = tmp_path / "blocked_send.bin"
+        payload = b"blocked send replacement\n" * 128
+        src.write_bytes(payload)
+        client_addr = client.client_socket.getsockname()
+        command = '/file "{}" "({}, {})"'.format(
+            src, repr(client_addr[0]), client_addr[1]
+        )
+        pending = background_call(
+            server.file_transfer_server_recv_client_start, command, None
+        )
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        if outcome == "space-freed":
+            blockers.pop().close()
+            pending.result(timeout=20)
+            received = recv_dir / src.name
+            assert wait_until(
+                lambda: received.exists() and received.read_bytes() == payload,
+                timeout=20,
+            )
+            assert wait_until(lambda: len(loans) >= 2, timeout=10)
+            assert wait_until(lambda: released == loans, timeout=5)
+            assert all(server.min_port <= port <= server.max_port for port in released)
+            source_ports = {
+                peer
+                for local, peer in accepted
+                if local != server.port
+                and peer is not None
+                and server.min_port <= peer <= server.max_port
+            }
+            assert loans[-1] in source_ports
+        elif outcome == "stop":
+            server.stop()
+            try:
+                pending.result(timeout=5)
+            except Exception:
+                pass
+            assert not (recv_dir / src.name).exists()
+            assert released == [loans[0]]
+        else:
+            floor = server.max_port + 1
+            monkeypatch.setattr(
+                connect_tcp_module,
+                "_first_unprivileged_port",
+                lambda host: floor,
+            )
+            try:
+                pending.result(timeout=5)
+            except Exception:
+                pass
+            assert not (recv_dir / src.name).exists()
+            assert released == [loans[0]]
+            assert not server._stopped
+    finally:
+        if pending is not None and not pending.done():
+            try:
+                pending.result(timeout=2.0)
+            except Exception:
+                pass
+        for blocker in blockers:
+            blocker.close()
+        thief.close()
+    if outcome == "space-freed":
+        assert borrowed[0][0] == loans[0]
+        assert all(loan.port is None for _port, loan in borrowed)
+        assert server.all_allocated_ports_list == [server.port]
+
+
 def test_file_outbound_manual_resume_uses_and_returns_loan(
     manual_file_pair, monkeypatch
 ):
@@ -4085,6 +4342,89 @@ def test_file_receive_manual_bind_race_reborrows_and_announces_actual(
         if unrelated in server.all_allocated_ports_list:
             server.pfree(unrelated)
     assert server.all_allocated_ports_list == [server.port]
+
+
+@pytest.mark.parametrize("outcome", ["space-freed", "stop", "privilege"])
+def test_file_receive_reborrow_waits_when_all_ports_are_busy(
+    manual_file_pair, monkeypatch, outcome
+):
+    server, client, _recv_dir, tmp_path = manual_file_pair
+    borrowed = _observe_transfer_borrows(server, monkeypatch)
+    released = _observe_pfree(server, monkeypatch)
+    announcements = _record_server_transfer_port_announcements(server, monkeypatch)
+    accepted = _record_server_accepts(monkeypatch, server)
+    waiting = _observe_loan_waits(server, monkeypatch)
+    original_alloc = server.palloc
+    loans = []
+    blockers = []
+    thief = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    pending = None
+    try:
+        def raced():
+            port = original_alloc()
+            if port and not loans:
+                thief.bind((server.host, port))
+                thief.listen(1)
+                for candidate in range(
+                    server.min_port, server.max_port + 1, server.port_add_step
+                ):
+                    if candidate in (server.port, port):
+                        continue
+                    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    blocker.bind((server.host, candidate))
+                    blocker.listen(1)
+                    blockers.append(blocker)
+            loans.append(port)
+            return port
+
+        monkeypatch.setattr(server, "palloc", raced)
+        src = tmp_path / "blocked_receive.bin"
+        payload = b"blocked receive replacement\n" * 128
+        src.write_bytes(payload)
+        pending = background_call(
+            client.file_transfer_client_recv_client_start,
+            f'/file "{src}"',
+            None,
+        )
+        assert waiting.wait(2.0)
+        assert not pending.done()
+        if outcome == "space-freed":
+            blockers.pop().close()
+            received = Path(server.file_transfer_dir) / src.name
+            assert wait_until(
+                lambda: received.exists() and received.read_bytes() == payload,
+                timeout=20,
+            )
+            assert wait_until(lambda: len(loans) >= 2, timeout=10)
+            assert wait_until(lambda: released == loans, timeout=5)
+            assert all(server.min_port <= port <= server.max_port for port in released)
+            assert _assert_receive_announcements(
+                server, announcements, accepted
+            ) == [loans[-1]]
+            assert loans[0] not in [port for port, _fid in announcements]
+        elif outcome == "stop":
+            server.stop()
+            assert not (Path(server.file_transfer_dir) / src.name).exists()
+            assert released == [loans[0]]
+            assert not Path(server.port_temp_info_path).exists()
+        else:
+            floor = server.max_port + 1
+            monkeypatch.setattr(
+                connect_tcp_module,
+                "_first_unprivileged_port",
+                lambda host: floor,
+            )
+            assert wait_until(
+                lambda: released == [loans[0]] and server.file_recv_progress == {},
+                timeout=5,
+            )
+            assert not (Path(server.file_transfer_dir) / src.name).exists()
+            assert not server._stopped
+            assert Path(server.port_temp_info_path).exists()
+    finally:
+        for blocker in blockers:
+            blocker.close()
+        thief.close()
 
 
 def test_file_receive_manual_folder_uses_listener_loans(
