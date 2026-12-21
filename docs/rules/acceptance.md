@@ -35,9 +35,10 @@
 
 ### 现成工具取证
 
-规划时逐项指定适用命令、路径、预期和超时。按[可选安装说明](../../README.md#optional-tools-for-agent-development-and-audits)准备工具。
+规划时逐项指定适用命令、路径、预期和超时。[开发环境的可选安装](../../README.md#optional-tools-for-agent-development-and-audits)仅供开发使用，取证时按下文独立准备工具。
 开发交审前由执行侧运行，审查侧在指定的隔离快照独立复跑。产品交审比较批准基线与候选，存量审计只查审计卡圈定的范围。
-下列扫描从源码根目录执行，按计划限定目标。只读扫描，禁止自动修复。测试另用获授权的隔离环境。缓存、构建和结果放在受审快照之外。
+从受审源码根目录按计划限定目标，只读扫描，禁止自动修复。工具、缓存、构建、日志和结果均放在受审快照之外。
+受审目录内禁止同步、构建或用 `uv run` 启动工具。即使虚拟环境外置，仅查版本也可能触发项目构建并写入源码目录。
 双方分别记录版本、命令、实际文件和节点、跳过提示、退出码、命中位置与处置，按上节判定。
 缺工具、规则未启用、目标漏扫、空扫描、命令失败或超时均记未完成。确无适用文件须说明理由，不得记为已运行。
 
@@ -60,21 +61,83 @@ git diff "$BASE" "$CANDIDATE"
 逐笔核对白名单和接口，历史越界即使后来撤回也须记录处置。仅批准产品文件却混入测试时拒绝。
 基线不符、批准缺失或残留无法解释时暂停。未提交工作区只能预检。
 
-**重复实现**　Python 实现或测试有复制风险时，对两份快照运行下列命令。历史版本没有工具组时用审查侧已安装的同版工具。
+**只读扫描准备**　在源仓库用 Bash 和 GNU 工具执行。每个受审提交 `REV` 分别准备，`TOOL_REV` 固定为获批的工具提交，
+历史快照没有 agents 组时也用同版工具。按计划为每条命令设置超时 `LIMIT`（如 `120s`）。临时目录和已有 uv 缓存须为外部可写绝对路径。
 
 ```bash
-uv run --locked --group agents jscpd --version
-uv run --locked --group agents jscpd --format python PyFlow test
+set -euo pipefail
+REV=$(git rev-parse --verify "${REV:?}^{commit}")
+TOOL_REV=$(git rev-parse --verify "${TOOL_REV:?}^{commit}")
+work=$(mktemp -d)
+printf 'REV=%s TOOL_REV=%s work=%s\n' "$REV" "$TOOL_REV" "$work"
+src="$work/src"
+bin="$work/agents/bin"
+mkdir "$src" "$work/tools" "$work/tmp"
+export TMPDIR="$work/tmp" UV_CACHE_DIR="${UV_CACHE_DIR:-$work/cache}" RUFF_CACHE_DIR="$work/ruff-cache"
+git archive "$TOOL_REV" pyproject.toml uv.lock | tar -xf - -C "$work/tools"
+(cd "$work/tools" && UV_PROJECT_ENVIRONMENT="$work/agents" \
+  timeout "${LIMIT:?}" uv sync --locked --only-group agents --no-install-project)
+git archive "$REV" | tar -xf - -C "$src"
+
+snapshot_manifest() (
+  cd "$src" || exit 91
+  find . -printf '%y %p\0' | LC_ALL=C sort -z || exit 91
+  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --zero
+)
+snapshot_manifest >"$work/before" || exit 91
+static_check() (
+  local name=$1 rc=0
+  shift
+  packages() {
+    [[ ${PROJECT_PYTHON:-} == /* ]] || exit 91
+    cd "$work" || exit 91
+    timeout "$LIMIT" uv pip list --python "$PROJECT_PYTHON" >"$work/$name.packages-$1" || exit 91
+  }
+  compare() {
+    cmp "$@" || case $? in
+      1) exit 90 ;;
+      *) exit 91 ;;
+    esac
+  }
+  if [[ $1 == uvx ]]; then packages before; fi
+  cd "$src" || exit 91
+  # 先打开输出文件，避免把重定向失败当成工具命中。
+  exec 3>"$work/$name.out" 4>"$work/$name.err" || exit 91
+  timeout "$LIMIT" "$@" >&3 2>&4 || rc=$?
+  printf '%s\n' "$rc" >"$work/$name.status" || { echo "$name rc=$rc" >&2; exit 91; }
+  snapshot_manifest >"$work/$name.after" || exit 91
+  compare "$work/before" "$work/$name.after"
+  if [[ $1 == uvx ]]; then
+    packages after
+    compare "$work/$name.packages-before" "$work/$name.packages-after"
+  fi
+  exit "$rc"
+)
+```
+
+以下静态命令逐项直接调用 `static_check`，包括查版本和配置。每次用新名称或新目录保留首次证据，仅留存允许记录的输出。
+即使非零退出或超时，也先在 `.status` 记原退出码，再比对扫描前后的完整相对路径集合和每个文件的 SHA-256。
+路径、内容或包清单变化返回 90，拒绝。取证或比对失败返回 91，记未完成。只有比对一致才返回原退出码。
+直接调用时非零会中止脚本，用 `if` 或 `||` 捕获时也须先核对证据，不能将 90 或 91 当作正常命中。
+
+**重复实现**　Python 实现或测试有复制风险时，对两份快照运行下列命令。
+
+```bash
+static_check jscpd-version "$bin/jscpd" --version
+static_check jscpd-scan "$bin/jscpd" --format python PyFlow test
 ```
 
 核对实际扫描范围和前后重复位置，发现候选暂停提审。结合差异人工核对职责和资源所有权，不能由重复率或零命中推断语义。
 
 **断言和辅助函数**　按计划指定的本地模式与目标测试运行固定版本 Semgrep。下面的历史示例查找放宽接入检查的调用。
-用 uvx 隔离工具，项目锁不固定其传递依赖。比较调用前后的 `uv pip list`，确认项目环境未被更改。
+用 uvx 隔离工具，项目锁不固定其传递依赖。将 `PROJECT_PYTHON` 指向独立项目环境的解释器绝对路径，
+由 `static_check` 比较调用前后的 `uv pip list`，确认项目环境未被更改。
 
 ```bash
-uvx --isolated --from 'semgrep==1.190.0' semgrep --version
-uvx --isolated --from 'semgrep==1.190.0' semgrep scan --metrics=off --error \
+export SEMGREP_LOG_FILE="$work/semgrep.log" SEMGREP_SETTINGS_FILE="$work/semgrep.yml"
+export SEMGREP_VERSION_CACHE_PATH="$work/semgrep-version-cache"
+static_check semgrep-version uvx --isolated --from 'semgrep==1.190.0' semgrep --version
+static_check semgrep-scan uvx --isolated --from 'semgrep==1.190.0' semgrep scan --metrics=off --error \
   --lang python -e '_assert_receive_announcements(..., allow_extra=True, ...)' \
   test/integration/network_api/test_server_manual_bind.py
 ```
@@ -82,12 +145,19 @@ uvx --isolated --from 'semgrep==1.190.0' semgrep scan --metrics=off --error \
 核对扫描成功且覆盖目标后，区分无命中（0）、命中（`--error` 下为 1）和执行错误。
 对比目标用例内部的新增和撤销，文件其他位置可能已有命中。还要按[反例要求](testing.md#反例与独立复核)实测错误输入。
 
-**测试节点**　使用 dev 提供的 pytest，分别记录收集与运行结果。将 `NODE` 设为计划指定的完整节点标识，逐个运行。
+**测试节点**　获授权后，另从同一受审提交导出允许构建的测试副本。pytest 查版本、收集和运行均限于该副本，
+使用独立 dev 环境，禁止借用工具环境。分别记录收集与运行结果。将 `NODE` 设为计划指定的完整节点标识，逐个运行。
 
 ```bash
-uv run --locked --group agents pytest --version
-uv run --locked --group agents pytest --collect-only -q
-uv run --locked --group agents pytest -q "${NODE:?}"
+mkdir "$work/test-src"
+git archive "$REV" | tar -xf - -C "$work/test-src"
+(
+  cd "$work/test-src"
+  export UV_PROJECT_ENVIRONMENT="$work/dev"
+  timeout "$LIMIT" uv run --locked --group dev pytest --version
+  timeout "$LIMIT" uv run --locked --group dev pytest --collect-only -q
+  timeout "$LIMIT" uv run --locked --group dev pytest -q "${NODE:?}"
+)
 ```
 
 比较节点身份、跳过情况和实际断言结果，仅收集不证明通过。结构变化另按[混合嵌套试点](implementation.md#d4-混合嵌套试点)逐路径核对。
@@ -97,9 +167,9 @@ uv run --locked --group agents pytest -q "${NODE:?}"
 涉及 Python 结构变化时，按上节取证要求在基线和候选分别运行以下命令。两侧用相同的锁定版本，禁止用命令行额外开启预览或选规则来掩盖配置缺失。
 
 ```bash
-uv run --locked --group agents ruff --version
-uv run --locked --group agents ruff check --show-settings PyFlow/network_api/connect_tcp.py
-uv run --locked --group agents ruff check --no-cache --output-format json .
+static_check ruff-version "$bin/ruff" --version
+static_check ruff-settings "$bin/ruff" check --show-settings PyFlow/network_api/connect_tcp.py
+static_check ruff-scan "$bin/ruff" check --no-cache --output-format json .
 ```
 
 分别保存输出和退出码。检查 lint 显式预览、试点规则启用及上限 3，按文件、规则和行列对照诊断。
