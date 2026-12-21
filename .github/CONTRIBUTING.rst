@@ -57,6 +57,11 @@ Developing by agents:
 
 For the developers and the reviewers who want to work by the agents have to read the `AGENTS.md` first.
 
+The optional ``agents`` group installs Ruff and jscpd for code reviews.
+Run Semgrep separately with uvx. For uv and pip installation instructions, see
+`Optional tools for agent development and audits
+<../README.md#optional-tools-for-agent-development-and-audits>`_.
+
 There are two kinds of prompt templates which you can copy and complete to send to the agents.
 
 - For each stage of the incremental development process, copy the corresponding sections from `docs/prompt_templates/prompt_templates.dev.md` and send them to the Agent.
