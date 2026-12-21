@@ -33,6 +33,65 @@
 
 仅在全部条件满足且人工判断闭合后申请人类放行。总验收沿用上述取证与判定，缺证据的路径按实际覆盖程度标注。
 
+### 现成工具取证
+
+规划时逐项指定适用命令、路径、预期和超时。按[可选安装说明](../../README.md#optional-tools-for-agent-development-and-audits)准备工具。
+开发交审前由执行侧运行，审查侧在指定的隔离快照独立复跑。产品交审比较批准基线与候选，存量审计只查审计卡圈定的范围。
+下列扫描从源码根目录执行，按计划限定目标。只读扫描，禁止自动修复。测试另用获授权的隔离环境。缓存、构建和结果放在受审快照之外。
+双方分别记录版本、命令、实际文件和节点、跳过提示、退出码、命中位置与处置，按上节判定。
+缺工具、规则未启用、目标漏扫、空扫描、命令失败或超时均记未完成。确无适用文件须说明理由，不得记为已运行。
+
+**范围与版本**　用系统 Git 在源仓库核对。将 `BASE` 和 `CANDIDATE` 设为可取回的已审提交和待审提交，先按相邻提交检查，再从任务基线检查累计差异。
+
+```bash
+set -euo pipefail
+git --version
+BASE=$(git rev-parse --verify "${BASE:?}^{commit}")
+CANDIDATE=$(git rev-parse --verify "${CANDIDATE:?}^{commit}")
+git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+git log --reverse --format='%H %s' "$BASE..$CANDIDATE"
+git diff --check "$BASE" "$CANDIDATE"
+git diff --name-status "$BASE" "$CANDIDATE"
+git diff --numstat "$BASE" "$CANDIDATE"
+git status --short --untracked-files=all
+git diff "$BASE" "$CANDIDATE"
+```
+
+逐笔核对白名单和接口，历史越界即使后来撤回也须记录处置。仅批准产品文件却混入测试时拒绝。
+基线不符、批准缺失或残留无法解释时暂停。未提交工作区只能预检。
+
+**重复实现**　Python 实现或测试有复制风险时，对两份快照运行下列命令。历史版本没有工具组时用审查侧已安装的同版工具。
+
+```bash
+uv run --locked --group agents jscpd --version
+uv run --locked --group agents jscpd --format python PyFlow test
+```
+
+核对实际扫描范围和前后重复位置，发现候选暂停提审。结合差异人工核对职责和资源所有权，不能由重复率或零命中推断语义。
+
+**断言和辅助函数**　按计划指定的本地模式与目标测试运行固定版本 Semgrep。下面的历史示例查找放宽接入检查的调用。
+用 uvx 隔离工具，项目锁不固定其传递依赖。比较调用前后的 `uv pip list`，确认项目环境未被更改。
+
+```bash
+uvx --isolated --from 'semgrep==1.190.0' semgrep --version
+uvx --isolated --from 'semgrep==1.190.0' semgrep scan --metrics=off --error \
+  --lang python -e '_assert_receive_announcements(..., allow_extra=True, ...)' \
+  test/integration/network_api/test_server_manual_bind.py
+```
+
+核对扫描成功且覆盖目标后，区分无命中（0）、命中（`--error` 下为 1）和执行错误。
+对比目标用例内部的新增和撤销，文件其他位置可能已有命中。还要按[反例要求](testing.md#反例与独立复核)实测错误输入。
+
+**测试节点**　使用 dev 提供的 pytest，分别记录收集与运行结果。将 `NODE` 设为计划指定的完整节点标识，逐个运行。
+
+```bash
+uv run --locked --group agents pytest --version
+uv run --locked --group agents pytest --collect-only -q
+uv run --locked --group agents pytest -q "${NODE:?}"
+```
+
+比较节点身份、跳过情况和实际断言结果，仅收集不证明通过。结构变化另按[混合嵌套试点](implementation.md#d4-混合嵌套试点)逐路径核对。
+
 ## 总体报告
 
 先交总体报告，再做总验收。将报告与证据存入[约定载体](../../AGENTS.md#任务载体约定)。
