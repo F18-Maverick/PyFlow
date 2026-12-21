@@ -92,6 +92,21 @@ uv run --locked --group agents pytest -q "${NODE:?}"
 
 比较节点身份、跳过情况和实际断言结果，仅收集不证明通过。结构变化另按[混合嵌套试点](implementation.md#d4-混合嵌套试点)逐路径核对。
 
+### Ruff PLR1702
+
+涉及 Python 结构变化时，按上节取证要求在基线和候选分别运行以下命令。两侧用相同的锁定版本，禁止用命令行额外开启预览或选规则来掩盖配置缺失。
+
+```bash
+uv run --locked --group agents ruff --version
+uv run --locked --group agents ruff check --show-settings PyFlow/network_api/connect_tcp.py
+uv run --locked --group agents ruff check --no-cache --output-format json .
+```
+
+分别保存输出和退出码。检查 lint 显式预览、试点规则启用及上限 3，按文件、规则和行列对照诊断。
+退出 1 时逐项核对命中。解析失败、规则缺失、试点外出现该诊断或其他规则未经授权变化均不得放行。
+在同配置临时副本验证试点四层块命中、三层块及试点外同构代码不命中。存量提示不设数量上限，未变路径不因深度单独阻塞。
+诊断可能落在旧块开头。展开整条路径按 [D4](implementation.md#d4-混合嵌套试点)复核，新增 `if → for → f(g(x))` 即使无提示也须提审。
+
 ## 总体报告
 
 先交总体报告，再做总验收。将报告与证据存入[约定载体](../../AGENTS.md#任务载体约定)。
