@@ -76,6 +76,9 @@ line-length = 100
 exclude = ["build/", "dist/", ".git/", "__pycache__/"]
 
 [tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+extend-select = ["PLR1702"]
 select = ["E", "F", "PL", "I", "D"]
 # Docstring rules follow docs/source/DOCSTRING_GUIDE.md (Google style): the NumPy section rules and
 # the two mutually exclusive pairs are dropped, everything else stays on.
@@ -95,6 +98,10 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests are not public API: the guide lets internal callables go undocumented.
 "test/**" = ["D1"]
+"!PyFlow/network_api/connect_tcp.py" = ["PLR1702"]
+
+[tool.ruff.lint.pylint]
+max-nested-blocks = 3
 
 [tool.ruff.format]
 quote-style = "double"
