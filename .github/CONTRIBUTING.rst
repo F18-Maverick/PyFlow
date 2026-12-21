@@ -57,6 +57,11 @@ Developing by agents:
 
 For the developers and the reviewers who want to work by the agents have to read the `AGENTS.md` first.
 
+The optional ``agents`` group installs Ruff and jscpd for code reviews.
+Run Semgrep separately with uvx. For uv and pip installation instructions, see
+`Optional tools for agent development and audits
+<../README.md#optional-tools-for-agent-development-and-audits>`_.
+
 There are two kinds of prompt templates which you can copy and complete to send to the agents.
 
 - For each stage of the incremental development process, copy the corresponding sections from `docs/prompt_templates/prompt_templates.dev.md` and send them to the Agent.
@@ -79,6 +84,14 @@ Run the checks that CI runs before you push:
 
    uvx ruff check     # style, including the docstring rules configured in pyproject.toml
    uvx interrogate    # public-API docstring coverage ratchet
+
+For agent reviews, follow the `Ruff comparison procedure
+<../docs/rules/acceptance.md#ruff-plr1702>`_ on both snapshots.
+PLR1702 flags blocks deeper than three levels only in
+``PyFlow/network_api/connect_tcp.py``. Review changed paths in context, including
+mixed statement and expression nesting under D4. Existing diagnostics do not
+set a quota. CI currently runs Ruff through its own action and allows the lint
+step to fail. Its version and results can differ from the local locked run.
 
 Docstrings carry the API detail (arguments, return values, exceptions); files
 under ``docs/source/`` carry module purpose, tutorials and architecture only. Design

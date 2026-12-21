@@ -276,7 +276,7 @@ By default both ends enable the encrypted channel (`is_enable_encrypto=True`): k
 
 ### Contributing
 
-Please read the `.github/CONTRIBUTING.md`.
+Please read the [contributing guide](.github/CONTRIBUTING.rst).
 
 ### Developing
 
@@ -288,6 +288,21 @@ There are two kinds of prompt templates which you can copy and complete to send 
 - For each stage of the audit development process, copy the corresponding sections from `docs/prompt_templates/prompt_templates.audit.md` and send to the Agent.
 
 The wording is merely a format guideline. Whether it is valid or not shall be determined by the inspection items in each stage of this document.
+
+### Optional tools for agent development and audits
+
+From a source checkout, choose one of the following commands to add the review tools to the development environment.
+
+```bash
+uv sync --locked --group dev --group agents
+# Or use pip 25.1 or newer in your activated virtual environment
+python -m pip install --group dev --group agents -e .
+```
+
+The optional `agents` group pins Ruff and jscpd. Ordinary installs and the `dev` group alone do not add them.
+uv uses the project lockfile. pip reads the dependency groups directly and resolves their dependencies independently.
+Use pytest from `dev` and Git from your system. Run Semgrep separately with uvx to avoid changing the project dependencies.
+See the [review and audit commands](docs/rules/acceptance.md#现成工具取证) for when to run each tool and how to record the results.
 
 ## Testing
 
