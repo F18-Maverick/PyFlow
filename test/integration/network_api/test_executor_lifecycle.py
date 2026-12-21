@@ -22,6 +22,7 @@ from helpers import (
     wait_until,
 )
 
+from PyFlow.network_api import connect_tcp as connect_tcp_module
 from PyFlow.network_api.connect_tcp import TCP_Client_Base, TCP_Server_Base
 
 HOST = "127.0.0.1"
@@ -723,3 +724,150 @@ def test_registration_io_failure_reaches_waiters_and_does_not_poison_reconnect(
     second = delayed.exception(timeout=WAIT)
     assert type(second) is type(first) and second is not first
     assert (second.errno, second.filename) == (first.errno, str(record))
+
+
+def test_server_stop_from_custom_worker_retains_range_until_loan_return(tmp_path):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=1,
+        port_range_num=1,
+    )
+    client = _client(tmp_path, "client", server.port)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    stopped = threading.Event()
+
+    def stop_self(_client_socket, _client_address, _command):
+        server.stop()
+        stopped.set()
+
+    server.register_command("/stop_self", stop_self, "server", run_in_thread=True)
+    try:
+        assert client.connect()
+        client.send_message(client.client_socket, "/stop_self")
+        assert stopped.wait(WAIT)
+        assert wait_until(lambda: not server_thread.is_alive(), timeout=WAIT)
+        assert server.palloc() is None
+        assert record.exists()
+        server.pfree(loan)
+        assert not record.exists()
+    finally:
+        client.close()
+        _stop_server(server, server_thread)
+
+
+def test_server_worker_stop_cleanup_failure_retries_from_external_stop(
+    tmp_path, monkeypatch
+):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=1,
+        port_range_num=1,
+    )
+    client = _client(tmp_path, "client", server.port)
+    record = Path(server.port_temp_info_path)
+    loan = server.palloc()
+    stopped = threading.Event()
+
+    def stop_self(_client_socket, _client_address, _command):
+        server.stop()
+        stopped.set()
+
+    server.register_command("/stop_self", stop_self, "server", run_in_thread=True)
+    attempts = []
+    real_hand_free = server._hand_free_port
+    try:
+        assert client.connect()
+        client.send_message(client.client_socket, "/stop_self")
+        assert stopped.wait(WAIT)
+        assert wait_until(lambda: not server_thread.is_alive(), timeout=WAIT)
+        assert record.exists()
+
+        def fail_once():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise OSError(errno.EIO, "injected unregister failure")
+            return real_hand_free()
+
+        monkeypatch.setattr(server, "_hand_free_port", fail_once)
+        with pytest.raises(OSError) as excinfo:
+            server.pfree(loan)
+        assert excinfo.value.errno == errno.EIO
+        assert record.exists()
+        server.stop()
+        assert not record.exists()
+        assert len(attempts) == 2
+    finally:
+        client.close()
+        _stop_server(server, server_thread)
+
+
+@pytest.mark.parametrize("async_io", [False, True], ids=["thread", "asyncio"])
+def test_running_all_privileged_range_keeps_control_and_listener(
+    tmp_path, monkeypatch, async_io
+):
+    server, server_thread = _server(
+        tmp_path,
+        "server",
+        is_hand_alloc_port=True,
+        max_clients=2,
+        port_range_num=2,
+        is_asynic_clients_io=async_io,
+    )
+    client = _client(tmp_path, "client", server.port)
+    received_from_client = Queue()
+    received_from_server = Queue()
+    server.register_command(
+        "/privilege_ping",
+        lambda _sock, _address, command: received_from_client.put(command),
+        "server",
+    )
+    client.register_command(
+        "/privilege_marker",
+        lambda _sock, _address, command: received_from_server.put(command),
+        "server",
+    )
+    loan = replacement = None
+    try:
+        assert client.connect()
+        assert wait_until(lambda: _peer_on(server, client) is not None)
+        peer = _peer_on(server, client)
+        loan = server.palloc()
+        assert isinstance(loan, int) and loan > 0
+        record = Path(server.port_temp_info_path)
+        before = record.read_bytes()
+        floor = [1]
+        monkeypatch.setattr(
+            connect_tcp_module, "_first_unprivileged_port", lambda host: floor[0]
+        )
+        floor[0] = server.max_port + 1
+        with pytest.raises(PermissionError):
+            server.palloc()
+        assert server.running and not server._stopped
+        assert loan in server.all_allocated_ports_list
+        assert record.read_bytes() == before
+        assert client.send_message(client.client_socket, "/privilege_ping")
+        assert received_from_client.get(timeout=WAIT) == "/privilege_ping"
+        assert server.send_message(
+            server.clients[peer]["socket"], "/privilege_marker"
+        )
+        assert received_from_server.get(timeout=WAIT) == "/privilege_marker"
+        with socket.create_connection((HOST, server.port), timeout=WAIT):
+            pass
+        floor[0] = 1
+        server.pfree(loan)
+        replacement = server.palloc()
+        assert isinstance(replacement, int) and replacement > 0
+        server.pfree(replacement)
+        replacement = None
+    finally:
+        if replacement is not None:
+            server.pfree(replacement)
+        if loan is not None and loan in server.all_allocated_ports_list:
+            server.pfree(loan)
+        client.close()
+        _stop_server(server, server_thread)

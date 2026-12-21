@@ -404,25 +404,12 @@ msgstr ""
 "通过 file_transfer_server_recv_server_start(client_id, client_socket, "
 "command, new_save_path=None, file_name=None) 创建一个新线程。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:220
-#: ee8cdc9ae93c4579a05e37b32c86f705
-msgid "Allocates a transfer port with ``palloc()``."
-msgstr "使用 palloc() 分配传输端口。"
-
 #: ../../source/File_Transfer/File_Transfer.rst:221
 #: ac8a87e1e481417284d90ba8cb843415
 msgid ""
 "Calls ``file_transfer_mode_recv(host, port, client_socket, client_id, "
 "new_save_path, file_name, command)``."
 msgstr "调用“file_transfer_mode_recv(主机、端口、client_socket、client_id、new_save_path、file_name、command)”。"
-
-
-#: ../../source/File_Transfer/File_Transfer.rst:234
-#: 9fe861572b8746aeaa8266d8d30f963f
-msgid ""
-"After the transfer completes (or fails), the port is released with "
-"``pfree()``."
-msgstr "传输完成（或失败）后，使用“pfree()”释放端口。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:241
 #: 3e4e81fa8cea4ef5ab2a39602eb29355
@@ -1502,6 +1489,149 @@ msgid ""
 "For details on port allocation, see the Port Allocation API sections in "
 "those documents."
 msgstr "有关端口分配的详细信息，请参阅这些文档中的端口分配 API 部分。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:687
+#: 4fa61f88283143a8821c9a43fbb2a6ae
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A send "
+"retry that has already started may finish its current in-flight bind or "
+"connect, but once stop wins no later retry binds, connects or reborrows; the "
+"current operation closes its socket and returns its real loan once. A live "
+"Server keeps its existing retry, same-registration reborrow and fixed-port "
+"fallback behavior. A manual range with outstanding loans stays registered "
+"until the last loan is returned. A single control-connection disconnect does "
+"not stop the Server."
+msgstr ""
+"在服务器上，`stop()` 对端口分配是终态的。自动和手动模式下，等待中和之后的 ``palloc()`` 调用都返回 "
+"``None``，等待本地端口的文件、公钥和转发工作会取消，不再绑定或连接；实例仍在运行时，``0`` "
+"仍表示由操作系统分配端口。已经开始的发送重试可以完成当前在途的绑定或连接，但停止胜出后，后续重试不会再次绑定、连接或重新借用；当前操作会关闭 "
+"socket "
+"并归还一次真实借用。仍在运行的服务器保留原有的重试、同登记内重借和固定端口回退行为。有未归还手动借用的手动范围会保持登记，直到最后一笔借用归还。单条控制连接断开不会停止服务器。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:678
+#: adc12fbf03ce435da00c34425cf4808f
+msgid ""
+"On the Server, a manual borrow trial-binds its candidate on the server "
+"address without holding the loan lock and skips privileged or temporarily "
+"occupied candidates. If all nonprivileged candidates are lent or occupied, "
+"file, public-key and relay work waits in the same registered range; if the "
+"running range has no unprivileged data candidate, the affected borrow raises "
+"``PermissionError`` and only that operation fails. The registration, "
+"existing loans, main listener and existing connections stay, and later "
+"borrows recheck the floor, so restoring it lets the same Server continue "
+"without restart or reconnect. A probe does not reserve the number for the "
+"caller's actual bind; bare ``palloc()`` callers still bind it themselves and "
+"return the loan."
+msgstr ""
+"在服务器上，手动借用会在不持有借用锁的情况下，在服务器地址上试绑候选，并跳过特权或暂时被占用的候选。如果所有非特权候选都已借出或被占用，文件、公钥和转发工作会在同一个已登记范围内等待；如果运行中的范围没有非特权数据候选，受影响的借用会抛出 "
+"``PermissionError``，只有该操作失败。登记、已有借用、主监听和已有连接保持不变，后续借用会重新检查下界，因此恢复下界后同一服务器无需重启或重连即可继续。探测不会为调用者的实际绑定保留号码；直接调用 "
+"``palloc()`` 的调用者仍需自行绑定并归还借用。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:712
+#: 94b96f2e816b4f13a493ea45a46f1026
+msgid ""
+"For built-in Server file, folder, multiple-file, public-key and resume "
+"sends, a real manual borrow supplies the source port, an actual bind "
+"conflict returns that loan and reborrows in the same registration, and the "
+"transfer uses the actual source port rather than falling back to port ``0``. "
+"Automatic mode and fixed numbers returned by a custom ``palloc()`` hook keep "
+"their previous direct-bind behavior. A fixed nonzero source port that is not "
+"a real manual loan, including one passed to low-level "
+"``file_transfer_mode``, retains the original fallback to an OS-assigned "
+"source port on a local bind or connect conflict. When such an operation "
+"exits, only its real manual loan is returned. A fixed number from a custom "
+"hook is not passed to the built-in ``pfree``; a paired custom ``pfree`` hook "
+"still receives the original number, and a custom hook that calls the base "
+"implementation is responsible for not releasing an unrelated real loan."
+msgstr ""
+"服务器内置的文件、目录、多文件、公钥和续传发送中，真实手动借用提供源端口；实际绑定冲突时归还该借用并在同一登记内重新借用，传输使用实际源端口，而不是回退到端口 "
+"``0``。自动模式以及自定义 ``palloc()`` 钩子返回的固定号码保持原有的直接绑定行为。不是真实手动借用的固定非零源端口，包括传给低层 "
+"``file_transfer_mode`` 的号码，在本地绑定或连接冲突时保留回退到操作系统分配源端口的原有行为。 "
+"此类操作退出时只归还真实手动借用。自定义钩子返回的固定号码不会传给内置 ``pfree``；配对的自定义 ``pfree`` "
+"钩子仍会收到原号码，自定义钩子若调用基类实现，需避免释放无关真实借用。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:271
+#: 752242fd3cd24b13885bd1fda53aadf2
+msgid ""
+"Obtains a transfer-port candidate through the configured allocation policy. "
+"Automatic mode uses ``palloc()`` returning ``0`` and lets the OS choose. A "
+"real manual borrow supplies the operation's loan."
+msgstr ""
+"按配置的分配策略取得传输端口候选。自动模式使用返回 ``0`` 的 ``palloc()``，由操作系统选择。真实手动借用提供该操作的借用。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:277
+#: 9b04938a8b474bb9899c0b65e6ae78a6
+msgid ""
+"This low-level receive function binds and listens on the actual port. In "
+"manual mode it binds with the loan's exclusive rule; an actual bind conflict "
+"returns that loan and reborrows in the same registration instead of using "
+"port ``0``. It sends the actual listener port back to the client (as "
+"``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's "
+"connection, and performs the protocol steps described in "
+":ref:`file-transfer-protocol`. The received file is saved under "
+"``received_files/`` (or a subdirectory if a folder transfer was requested)."
+msgstr ""
+"该低层接收函数在实际端口上绑定并监听。手动模式下使用借用的独占规则绑定；实际绑定冲突时归还该借用并在同一登记内重新借用，而不是使用端口 "
+"``0``。它将实际监听端口发回客户端（``/server_file_transfer_port <port> <fid> "
+"<stamp>``），接受客户端连接，并执行 :ref:`file-transfer-protocol` 描述的协议步骤。接收的文件保存在 "
+"``received_files/`` 下（若请求了目录传输，则保存在其子目录）。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
+msgid ""
+"When listening ends, the listener socket closes and returns the current "
+"loan; the accepted data socket and its body thread do not own that loan. "
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
+msgstr ""
+"监听结束时，监听器 socket 关闭并归还当前借用；已接受的数据 socket "
+"及其正文线程不拥有该借用。请求校验、端口公告、接入和正文线程交接失败时，监听器关闭并归还借用；正文线程交接失败还会释放接收记录。自动模式和固定号码保持原有的监听回退，包括绑定端口 "
+"``0`` 并公告 ``getsockname()`` 返回的端口。 "
+"低层监听器建立出现意外错误时，``file_transfer_mode_recv`` 会关闭其 "
+"socket，并将原异常传播给直接调用者；内置接收入口在该清理之后于边界捕获异常，仍会归还借用。显式取消和无效请求退出仍会返回。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: 1abbb80bccb348ea978a2167782ae3d5
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback. For a fixed number that is not a real manual loan, "
+"internal cleanup notifies an overridden ``pfree`` hook with the original "
+"number but does not call the built-in ledger, so an unrelated real loan with "
+"that number is preserved; a custom ``pfree`` that calls the base "
+"implementation is responsible for avoiding such a release. The downstream "
+"target connections, the forwarded target/FID mapping and the forwarding "
+"protocol are unchanged."
+msgstr ""
+"服务器原生转发上行监听在可用时使用转发中继的真实手动借用。监听器使用借用的独占规则绑定；如果实际绑定竞争失败，会归还该借用并在同一登记内重新借用，而不是使用端口 "
+"``0``；四 token 回复公告实际监听端口。自动模式以及自定义或替代 ``palloc`` "
+"钩子返回的固定号码保持原有回退。对于不是真实手动借用的固定号码，内部清理会以原号码通知被重写的 ``pfree`` "
+"钩子，但不会调用内置账本，因此同号的无关真实借用会保留；自定义 ``pfree`` 若调用基类实现，需避免这种释放。下行目标连接、转发的目标/FID "
+"映射和转发协议均未改变。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"为重放重新打开的转发上行监听遵循与首次转发相同的手动借用、同登记重借和实际端口公告规则。重放保留上游和子 FID、路由已完成集合以及下行协议不变。"
 
 #~ msgid ""
 #~ "The protocol uses a set of "

@@ -428,11 +428,6 @@ msgstr ""
 "``file_transfer_server_recv_server_start(client_id, client_socket, "
 "command, new_save_path=None, file_name=None)``을 통해 새 스레드를 생성합니다."
 
-#: ../../source/File_Transfer/File_Transfer.rst:220
-#: ee8cdc9ae93c4579a05e37b32c86f705
-msgid "Allocates a transfer port with ``palloc()``."
-msgstr "``palloc()``으로 전송 포트를 할당합니다."
-
 #: ../../source/File_Transfer/File_Transfer.rst:221
 #: ac8a87e1e481417284d90ba8cb843415
 msgid ""
@@ -441,14 +436,6 @@ msgid ""
 msgstr ""
 "``file_transfer_mode_recv(host, port, client_socket, client_id, "
 "new_save_path, file_name, command)``를 호출합니다."
-
-
-#: ../../source/File_Transfer/File_Transfer.rst:234
-#: 9fe861572b8746aeaa8266d8d30f963f
-msgid ""
-"After the transfer completes (or fails), the port is released with "
-"``pfree()``."
-msgstr "전송이 완료(또는 실패)된 후 ``pfree()``를 사용하여 포트가 해제됩니다."
 
 #: ../../source/File_Transfer/File_Transfer.rst:241
 #: 3e4e81fa8cea4ef5ab2a39602eb29355
@@ -1594,6 +1581,160 @@ msgid ""
 "For details on port allocation, see the Port Allocation API sections in "
 "those documents."
 msgstr "포트 할당에 대한 자세한 내용은 해당 문서의 포트 할당 API 섹션을 참조하세요."
+
+#: ../../source/File_Transfer/File_Transfer.rst:687
+#: 4fa61f88283143a8821c9a43fbb2a6ae
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A send "
+"retry that has already started may finish its current in-flight bind or "
+"connect, but once stop wins no later retry binds, connects or reborrows; the "
+"current operation closes its socket and returns its real loan once. A live "
+"Server keeps its existing retry, same-registration reborrow and fixed-port "
+"fallback behavior. A manual range with outstanding loans stays registered "
+"until the last loan is returned. A single control-connection disconnect does "
+"not stop the Server."
+msgstr ""
+"서버에서는 `stop()`이 포트 할당에 대해 종료 상태가 됩니다. 두 모드 모두에서 대기 중이거나 이후의 ``palloc()`` 호출은 "
+"``None``을 반환하며, 로컬 포트를 기다리는 파일, 공개 키, 릴레이 작업은 바인딩하거나 연결하지 않고 취소됩니다. 인스턴스가 실행 "
+"중일 때 ``0``은 여전히 OS가 할당하는 포트를 의미합니다. 이미 시작된 전송 재시도는 진행 중인 바인딩이나 연결을 완료할 수 "
+"있지만, 중지가 이긴 후에는 후속 재시도가 바인딩, 연결 또는 재대출을 수행하지 않습니다. 현재 작업은 소켓을 닫고 실제 대출을 한 번 "
+"반환합니다. 실행 중인 서버는 기존 재시도, 동일 등록 내 재대출, 고정 포트 대체 동작을 유지합니다. 미반환 대출이 있는 수동 범위는 "
+"마지막 대출이 반환될 때까지 등록 상태로 남습니다. 제어 연결 하나가 끊어져도 서버는 중지되지 않습니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:678
+#: adc12fbf03ce435da00c34425cf4808f
+msgid ""
+"On the Server, a manual borrow trial-binds its candidate on the server "
+"address without holding the loan lock and skips privileged or temporarily "
+"occupied candidates. If all nonprivileged candidates are lent or occupied, "
+"file, public-key and relay work waits in the same registered range; if the "
+"running range has no unprivileged data candidate, the affected borrow raises "
+"``PermissionError`` and only that operation fails. The registration, "
+"existing loans, main listener and existing connections stay, and later "
+"borrows recheck the floor, so restoring it lets the same Server continue "
+"without restart or reconnect. A probe does not reserve the number for the "
+"caller's actual bind; bare ``palloc()`` callers still bind it themselves and "
+"return the loan."
+msgstr ""
+"서버에서는 수동 대출이 대출 잠금을 유지하지 않은 채 서버 주소에서 후보를 시험 바인딩하고, 권한 포트이거나 일시적으로 사용 중인 후보를 "
+"건너뜁니다. 모든 비권한 후보가 대출 중이거나 사용 중이면 파일, 공개 키, 릴레이 작업은 같은 등록 범위에서 기다립니다. 실행 중인 "
+"범위에 비권한 데이터 후보가 없으면 영향을 받는 대출만 ``PermissionError``를 발생시키고 해당 작업만 실패합니다. 등록, "
+"기존 대출, 기본 리스너, 기존 연결은 그대로 유지되며, 이후 대출은 하한을 다시 확인하므로 하한을 복원하면 같은 서버가 재시작이나 "
+"재연결 없이 계속할 수 있습니다. 프로브는 호출자의 실제 바인딩을 위해 번호를 예약하지 않습니다. ``palloc()``을 직접 호출하는 "
+"호출자는 여전히 직접 바인딩하고 대출을 반환해야 합니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:712
+#: 94b96f2e816b4f13a493ea45a46f1026
+msgid ""
+"For built-in Server file, folder, multiple-file, public-key and resume "
+"sends, a real manual borrow supplies the source port, an actual bind "
+"conflict returns that loan and reborrows in the same registration, and the "
+"transfer uses the actual source port rather than falling back to port ``0``. "
+"Automatic mode and fixed numbers returned by a custom ``palloc()`` hook keep "
+"their previous direct-bind behavior. A fixed nonzero source port that is not "
+"a real manual loan, including one passed to low-level "
+"``file_transfer_mode``, retains the original fallback to an OS-assigned "
+"source port on a local bind or connect conflict. When such an operation "
+"exits, only its real manual loan is returned. A fixed number from a custom "
+"hook is not passed to the built-in ``pfree``; a paired custom ``pfree`` hook "
+"still receives the original number, and a custom hook that calls the base "
+"implementation is responsible for not releasing an unrelated real loan."
+msgstr ""
+"서버 내장 파일, 폴더, 다중 파일, 공개 키 및 재개 전송에서 실제 수동 대출이 원본 포트를 제공합니다. 실제 바인딩이 충돌하면 그 "
+"대출을 반환하고 같은 등록 범위에서 다시 빌리며, 전송은 포트 ``0``으로 폴백하지 않고 실제 원본 포트를 사용합니다. 자동 모드와 "
+"사용자 정의 ``palloc()`` 훅이 반환하는 고정 번호는 이전의 직접 바인딩 동작을 유지합니다. 실제 수동 대출이 아닌 고정 0이 "
+"아닌 원본 포트는 저수준 ``file_transfer_mode``에 전달된 경우를 포함해 로컬 바인딩 또는 연결 충돌 시 OS 할당 원본 "
+"포트로의 기존 폴백을 유지합니다. 이러한 작업이 종료되면 실제 수동 대출만 반환됩니다. 사용자 정의 훅의 고정 번호는 내장 "
+"``pfree``에 전달되지 않습니다. 짝을 이루는 사용자 정의 ``pfree`` 훅은 원래 번호를 받으며, 기본 구현을 호출하는 사용자 "
+"정의 훅은 무관한 실제 대출을 반환하지 않을 책임이 있습니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:271
+#: 752242fd3cd24b13885bd1fda53aadf2
+msgid ""
+"Obtains a transfer-port candidate through the configured allocation policy. "
+"Automatic mode uses ``palloc()`` returning ``0`` and lets the OS choose. A "
+"real manual borrow supplies the operation's loan."
+msgstr ""
+"설정된 할당 정책으로 전송 포트 후보를 얻습니다. 자동 모드는 ``0``을 반환하는 ``palloc()``을 사용하고 OS가 선택하게 "
+"합니다. 실제 수동 대출은 해당 작업의 대출을 제공합니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:277
+#: 9b04938a8b474bb9899c0b65e6ae78a6
+msgid ""
+"This low-level receive function binds and listens on the actual port. In "
+"manual mode it binds with the loan's exclusive rule; an actual bind conflict "
+"returns that loan and reborrows in the same registration instead of using "
+"port ``0``. It sends the actual listener port back to the client (as "
+"``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's "
+"connection, and performs the protocol steps described in "
+":ref:`file-transfer-protocol`. The received file is saved under "
+"``received_files/`` (or a subdirectory if a folder transfer was requested)."
+msgstr ""
+"이 저수준 수신 함수는 실제 포트에서 바인딩하고 수신 대기합니다. 수동 모드에서는 대출의 배타적 규칙으로 바인딩하며, 실제 바인딩이 "
+"충돌하면 포트 ``0``을 사용하지 않고 그 대출을 반환하고 같은 등록 범위에서 다시 빌립니다. 실제 리스너 포트를 클라이언트에 "
+"보내고(``/server_file_transfer_port <port> <fid> <stamp>``), 클라이언트 연결을 수락하며, "
+":ref:`file-transfer-protocol`에 설명된 프로토콜 단계를 수행합니다. 수신한 파일은 "
+"``received_files/`` 아래(폴더 전송이 요청된 경우 하위 디렉터리)에 저장됩니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
+msgid ""
+"When listening ends, the listener socket closes and returns the current "
+"loan; the accepted data socket and its body thread do not own that loan. "
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
+msgstr ""
+"수신이 끝나면 리스너 소켓이 닫히고 현재 대출을 반환합니다. 수락된 데이터 소켓과 본문 스레드는 그 대출을 소유하지 않습니다. 요청 "
+"검증, 포트 알림, 연결 수락 및 본문 스레드 인계에 실패하면 리스너를 닫고 대출을 반환하며, 본문 스레드 인계에 실패하면 수신 레코드도 "
+"해제합니다. 자동 모드와 고정 번호는 포트 ``0`` 바인딩과 ``getsockname()``의 포트 알림을 포함한 이전 리스너 폴백을 "
+"유지합니다. 예기치 않은 저수준 리스너 시작 오류에서는 ``file_transfer_mode_recv``가 소켓을 닫고 원래 예외를 직접 "
+"호출자에게 전파합니다. 내장 수신 진입점은 해당 정리 후 경계에서 예외를 잡고 대출을 반환합니다. 명시적 취소와 잘못된 요청 종료는 계속 "
+"반환됩니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: 1abbb80bccb348ea978a2167782ae3d5
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback. For a fixed number that is not a real manual loan, "
+"internal cleanup notifies an overridden ``pfree`` hook with the original "
+"number but does not call the built-in ledger, so an unrelated real loan with "
+"that number is preserved; a custom ``pfree`` that calls the base "
+"implementation is responsible for avoiding such a release. The downstream "
+"target connections, the forwarded target/FID mapping and the forwarding "
+"protocol are unchanged."
+msgstr ""
+"서버의 네이티브 전달 업스트림 리스너는 사용 가능한 경우 전달 릴레이의 실제 수동 대출을 사용합니다. 리스너는 대출의 배타적 규칙으로 "
+"바인딩하며, 실제 바인딩이 경쟁에서 패하면 포트 ``0``을 사용하지 않고 그 대출을 반환하고 같은 등록 범위에서 다시 빌립니다. 4토큰 "
+"응답은 실제 수신 포트를 알립니다. 자동 모드와 사용자 정의 또는 대체 ``palloc`` 훅이 반환하는 고정 번호는 기존 폴백을 "
+"유지합니다. 실제 수동 대출이 아닌 고정 번호에 대해 내부 정리는 원래 번호로 재정의된 ``pfree`` 훅을 알리지만 내장 장부는 "
+"호출하지 않으므로 같은 번호의 무관한 실제 대출이 보존됩니다. 기본 구현을 호출하는 사용자 정의 ``pfree``는 그러한 해제를 피할 "
+"책임이 있습니다. 다운스트림 대상 연결, 전달 대상/FID 매핑, 전달 프로토콜은 변경되지 않습니다."
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"재생을 위해 다시 열리는 전달 업스트림 리스너는 최초 전달과 같은 수동 대출, 같은 등록 범위 내 재대출, 실제 포트 알림 규칙을 "
+"따릅니다. 재생은 업스트림 및 자식 FID, 경로의 완료 집합, 다운스트림 프로토콜을 변경하지 않고 유지합니다."
 
 #~ msgid ""
 #~ "The protocol uses a set of "

@@ -35,8 +35,8 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 生产只改 `PyFlow/network_api/connect_tcp.py`，不删除文件，不改构造器签名、线协议、磁盘格式、CI、依赖或覆盖率要求。除[需求卡 A](tcp-terminal-start-retry-requirements.md)、[需求卡 B](tcp-session-port-ownership-requirements.md)及下列已批准变更外，既有公开接口的返回值、异常和其他行为保持不变。已丢弃传输进度的实例仍以 `RuntimeError` 拒绝启动。
 
 - **端口借还**（[§5 迁移与归因](#b1-doc-attribution)）：两端原有的方向分配、范围登记和锁操作方法已私有化；按端口号借还仍用 `palloc()` / `pfree(port)`。Client 首次连接前调用 `palloc()` 抛 `RuntimeError`；连接后等待有效策略，手动范围或端口暂缺时继续等待。仅 `NO_LIMIT` 返回 `0`；等待因原会话正常结束而取消时返回 `None`，登记失败则向原会话的等待者抛出对应异常。
-- **Server 手动配额**（F-10，`74a301111c`）：手动模式要求 `0 < max_clients <= port_range_num`，否则构造时抛 `ValueError`。自动模式不受此校验影响。
-- **扩展 socket**（§6、§7）：Client 新增 `create_bound_socket()`。两端 `create_temporary_server()` 的返回值仍是三元组，但第一项为实际监听端口，即使绑定时请求的是 `0`；报告值不改变借还责任。
+- **Server 手动配额**（F-10，`74a301111c`）：手动模式要求 `0 < max_clients <= port_range_num`，否则构造时抛 `ValueError`。自动模式不受此校验影响。后续 [B1.1 独立计划](tcp-server-manual-port-allocation-plan.md) 补充完整范围校验、系统占用检查和终态借还。`stop()` 后不再交付新借用，尚未完成和后续 `palloc()` 返回 `None`，新扩展创建抛 `RuntimeError`，文件任务取消。存量借用全部归还后才注销。
+- **扩展 socket**（§6、§7）。B1 新增 `client.create_bound_socket()`，2026-12-15 确认由 [B1.1](tcp-server-manual-port-allocation-requirements.md) 为 Server 提供同名入口并修复临时监听借还。两端 `create_temporary_server()` 的返回值仍是三元组，第一项为实际监听端口，即使绑定时请求的是 `0`。报告值不改变借还责任。
 
 三个主意图是 Server 启停、Client 连接、会话端口归属；最后一个分配器改动和各消费路径分别可验，预先拆开，避免一个原子跨所有传输路径。
 
@@ -45,18 +45,19 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 | A1 Server 启动交接；基线收口后 | `start_TCP_Server` 登记候选 listener → bind/listen → 与 `stop` 互斥发布；停止方夺取候选/活动资源、在锁外 shutdown，线程/async accept 的迟到连接不再注册。已停对象跳过 bind，不等待普通启动调用返回。 | 40–100 行 | V1；A-S |
 | A2 Client 连接交接与重试；A0 后 | `connect`/auto-reconnect → 为每次尝试登记候选 socket → 首次/固定端口回退/普通失败重试 → 仅在原对象仍开放时发布会话与已启动 reader；`close` 退休候选或当前会话，通知重试/协商，防止迟到 reader/resume 及状态写入。 | 70–160 行 | V2；A-C、A-R、A-F |
 | **B1 Client 会话范围模型**；B0 后 | `/client_alloc_port_range` 按来源会话选择首个有效策略 → 登记完整且不重叠的本地范围或保持待分配 → `palloc/pfree` 把借用归回原登记 → 退休关闭该会话的新借入口、末次归还注销。允许新旧范围共存，远端目标独立。**产品已实现；当前为独立测试与文档补交。Q6 兼容性与 Q11 错误传递一并验收；Q8 已实现但仍待重点审计。** | 130–260 行 | V3；B-N、B-R、B-D；Q6、Q8、Q11 |
+| **B1.1 Server 实例手动范围**，B1 后独立 PR | [需求卡](tcp-server-manual-port-allocation-requirements.md) Q1–Q5 → 有效登记和借还 → 终态与权限 → 扩展及文件真实绑定。§5–7 的 B1 历史结论保留，后续 Server 行为以独立计划为准。 | [逐项估算](tcp-server-manual-port-allocation-plan.md) | 独立计划 §4–5，覆盖 B-X 的 Server 路径 |
 | B2 普通上传与逐文件准入；A2/B1 后 | 单文件、`/multiple_file`、目录文件在提交处捕获会话 → 等文件名额/策略及范围 → 既有 `/file` 或 `/file_folder` 握手 → 等具体端口 → 既有数据发送/确认/归还。会话失效时按文件取消，绝不晚读新 `client_socket` 来首次提交。 | 70–160 行 | V4；B-U、B-Q |
 | B3 会话内的接收、转发与重放；B1/B2 后 | 双向收件 listener（含复用此路径的协议传输）、转发首次/重放等候端口 → 绑定原会话的已有握手和 socket → 失效时退名额/端口，不跨会话开监听或删已接纳转发的进度。 | 70–170 行 | V5；B-I、B-F |
-| **B4 扩展借用的端口（含 Q9 剩余修复）**；B1 后 | Client 的借还配对已随 Q8 实现，B4 复验、不重复实现。**Q9 剩余项：**Server 临时 listener 仅归还本次实际借出的端口；显式传入的端口不代还。借用后创建、绑定、监听或线程启动失败要回滚。Server 临时出站连接不传 `bind_port` 时仍由 OS 选口，不记作借用。两端已建扩展 socket 的寿命不跟随控制断线。 | 35–85 行 | V6；B-X、Q9 |
+| **B4 扩展借还复验**，B1.1 后 | Client 的借还配对已随 Q8 实现。2026-12-15 修订，Q9 的 Server 临时监听显式端口不代还、创建至线程启动的失败回滚和临时出站默认借用均由 [B1.1](tcp-server-manual-port-allocation-requirements.md) 交付。B4 复验两端已建扩展 socket 的寿命不跟随控制断线。 | 不重复实现 | V6、B-X、Q9 |
 
-顺序：**只收口已有 diff → 停下审计划 → A1 → A2 → B1 → B2 → B3 → B4 → 总验收**。表中依赖是技术前提，不是绕过逐原子人审的并行授权。每个产品原子使用既有测试和隔离实测做局部验证；审查放行后，相应测试、文档各自提交，再开始下一原子。产品文件里不夹带测试、接口文档或变更记录。
+顺序：**只收口已有 diff → 停下审计划 → A1 → A2 → B1 → B1.1（独立交付） → B2 → B3 → B4 → 总验收**。表中依赖是技术前提，不是绕过逐原子人审的并行授权。每个产品原子使用既有测试和隔离实测做局部验证；审查放行后，相应测试、文档各自提交，再开始下一原子。产品文件里不夹带测试、接口文档或变更记录。
 
 ### 实现约束
 
 - 启动交接保护**资源和状态一起发布**，不是仅锁住 `running=True`。关闭取得终态后不再创建下一次尝试；已在途的系统调用可收尾。候选失败只关闭自己的 socket，不动后来者。持锁只做短状态交接，不跨 bind/connect、网络读写、用户回调、握手等待、线程 join 或 executor drain。保留 E1 池内/池外区别、监听回调和日志 flush 顺序。
 - 范围通知必须传递实际来源会话；不能在阻塞返回后用 `self.client_socket` 猜归属。旧登记停止发放但保留账目；分配绕让只移动本地基址。保留持久行格式与 `palloc()` / `pfree(port)`；双向游标和登记方法已私有化，原 Q10 的公开同步接口要求被取代，不转入 B4。本次不升级跨进程锁文件协议。
 - 等待使用会话取消信号与条件通知，重查条件以处理伪唤醒。不持生命周期锁等文件锁或网络，控制 reader 不为等范围或文件名额而阻塞。Q11 登记错误归原会话；Q8 的 Client 手动借用发生绑定冲突只在原登记内重借，不回退到 OS 端口。每次只归还仍持有的实际借用，不从绑定号反推归属。
-- 扩展 `stop_event` 是关闭请求，不是端口已归还的证据。B4 复验 Client 的 Q8 路径；修复 Server 侧 Q9 时不能按端口数值猜归属，也不能把无本地借用的出站连接改成 `palloc()`。
+- 设置扩展 `stop_event` 后仍需观察实际归还。B4 复验 Client 的 Q8 路径和 B1.1 的 Server 侧 Q9。不能按端口数值猜归属，Server 临时出站仅 `bind_port=None` 走 `palloc()`，显式 `0` 或指定非零端口均不代借代还。
 
 ## 2. 分原子的测试规格与验收命令
 
@@ -69,7 +70,7 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 | V3 | `"$I/test_tcp_broadcast_alloc.py" "$I/test_executor_lifecycle.py" "$I/test_listener_lifecycle.py" "$I/test_client_manual_bind.py"` | B-N/R/D：首个有效策略、重复/冲突/迟到通知；无策略不建数据连接，普通取消返回 `None`。持有借出端口断线，核对旧登记直到最后归还才释放、新范围不重叠、重连仍到原远端；缺整段范围时控制读写不阻塞。Q6：旧任务与独立子线程分开；Q8：实际绑定、最终 ACK 和原登记的借还；Q11：后台登记失败送达原会话等待者，不污染重连。 |
 | V4 | `"$U/test_TCP_client.py" "$I/test_tcp_file_transfer.py::test_server_receives_file_from_client"` | B-U/Q：仅缺范围时不能发首握手；范围已领、具体端口全忙时握手先发生。分别卡在这两处及文件并发名额处后断线/重连，断言等待者退出、新 peer 无旧请求或数据连接、无新上传进度。单文件、批量 A 在传/B 等待、目录内文件，逐项核对字节、ACK、名额归还。 |
 | V5 | `"$I/test_tcp_file_transfer.py::test_client_receives_file_from_server" "$I/test_tcp_transfer_resume.py::test_upload_resumes_after_a_reconnect" "$I/test_tcp_transfer_resume.py::test_forward_one_to_one_session_recovery" "$U/test_TCP_client.py::test_forward_pending_pairs_do_not_follow_a_replacement_socket"` | B-I/F：两个方向的接收者等本地端口时断开，确认无迟到监听；不增加接收方 20 秒定时器。未准入的一对一项取消，已准入的共享/独立转发在端口等待中断时保留原 FID 和已有行，按原 offset 与目标恢复；零正文也须真实最终 ACK。覆盖跟踪开/关、明文/加密，验证别名和通配绑定不改变 peer 匹配。 |
-| V6 | `"$I/test_side_channel_records.py" "$I/test_listener_lifecycle.py"` | B-X / **Q9（B4 验收）**：真实临时 listener 与出站连接区分借用、显式、OS 三种来源。Server listener 借用后创建失败能再次借到原端口；显式传入调用者持有的端口，关闭后仍由调用者归还。Server 出站未指定端口由 OS 分配，不改变借用账目。分别验证正常关闭、EOF、`stop_event`；控制断线不强关已建扩展 socket，Client 旧登记保留至最后一次实际归还。不能以设置事件或回调计数代替资源证据。 |
+| V6 | `"$I/test_side_channel_records.py" "$I/test_listener_lifecycle.py"`，B1.1 交付后加 `"$I/test_server_manual_bind.py"` | B-X / **Q9（B4 验收）**：真实已绑定 socket、临时 listener 与出站连接区分借用、显式、OS 三种来源。Server listener 借用后创建失败能再次借到原端口；显式传入调用者持有的端口，关闭后仍由调用者归还。Server 出站未指定端口时，手动模式核对对端看到的源端口与实际借用，自动模式核对 OS 选口。显式 `0` 或指定端口不得变更借用表。手动借用保留到 socket 和最后一个 `makefile()` 流都关闭。分别验证正常关闭、EOF、`stop_event`；控制断线不强关已建扩展 socket，Client 旧登记保留至最后一次实际归还。不能以设置事件或回调计数代替资源证据。 |
 
 ## 3. 测试与文档交付清单
 
@@ -81,9 +82,10 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 | A1 | `unit/network_api/test_TCP_server.py`、`integration/network_api/test_tcp_async_server.py` | `Network_APIs/TCP_Server_APIs.rst`、新增 `changes/tcp-control-session-lifecycle.md` 的 Server 段 |
 | A2 | `unit/network_api/test_TCP_client.py`、`integration/network_api/test_executor_lifecycle.py`、`integration/network_api/test_tcp_transfer_resume.py` | `Network_APIs/TCP_Client_APIs.rst`、同一变更记录的重试与在途连接段 |
 | B1 | `integration/network_api/test_tcp_broadcast_alloc.py`、`test_executor_lifecycle.py`（V3、Q11）；同目录 `test_listener_lifecycle.py`（Q6）和 `test_client_manual_bind.py`（Q8）。原直接调用已移除分配器接口的用例改从 `palloc/pfree`、真实会话、真实 socket 验证 | `Port_Allocation/Port_Allocation.rst`、两端 TCP API、`File_Transfer/File_Transfer.rst` 的会话绑定/实际绑定说明、同一变更记录的 B1 段。见[需求卡实现状态与待审边界](tcp-session-port-ownership-requirements.md) |
+| B1.1 | 按[独立计划](tcp-server-manual-port-allocation-plan.md) §4–5 逐项提交回归。B4 复用已交付用例。 | 按独立计划 §6 逐项更新 Server API、端口指南、文件传输说明及独立变更记录。 |
 | B2 | `unit/network_api/test_TCP_client.py`、`integration/network_api/test_tcp_file_transfer.py` | `Network_APIs/TCP_Client_APIs.rst`、`File_Transfer/File_Transfer.rst`、同一变更记录的等待与取消段 |
 | B3 | `integration/network_api/test_tcp_file_transfer.py`、`integration/network_api/test_tcp_transfer_resume.py` | 两份 TCP API、`File_Transfer/File_Transfer.rst`、同一变更记录的双端接收/恢复段 |
-| **B4（含 Q9 剩余项）** | `integration/network_api/test_side_channel_records.py`：按 V6 补 Server 临时监听失败回滚、显式端口不代还；复验 Client 已有借还路径及 Server 出站 OS 选口 | 两份 TCP API 的临时连接章节、`Port_Allocation/Port_Allocation.rst`、同一变更记录的扩展借还段 |
+| **B4（含 Q9 复验）** | `integration/network_api/test_side_channel_records.py` 和同目录 `test_server_manual_bind.py` 按 V6 复验 B1.1 的已绑定 socket、Server 临时监听失败回滚、显式端口不代还、Client 已有借还路径及 Server 默认与显式出站选口 | 行为变化随 B1.1 分项更新文档。单纯复验无需重复更新。 |
 
 最终报告拟落 `docs/plans/tcp-control-session-lifecycle-report.md`：按 A-S 至 B-X 列覆盖/部分/未覆盖、实际命令、退出码、无明文泄漏的连接/端口证据。Linux、Windows 实机结果分列；模拟错误或历史 E2 通过不能替代本次 Windows/macOS 验收。不自动创建提交以外的合并、推送或改 CI。本计划的下一道闸门是当前 diff 的独立提交审查，而不是开始写 A1。
 
@@ -149,6 +151,6 @@ P=.venv/bin/python; U=test/unit/network_api; I=test/integration/network_api
 
 ## 7. N1 / F-15：临时 listener 返回实际端口
 
-两端 `create_temporary_server()` 在 `listen()` 成功后、启动线程前读取 `getsockname()[1]`，作为元组第一项返回。只改报告值；`palloc()` 的 `0`、借用记账和归还不变，Server Q9 仍归 B4。产品、测试、文档分别审查与提交。
+两端 `create_temporary_server()` 在 `listen()` 成功后、启动线程前读取 `getsockname()[1]`，作为元组第一项返回。只改报告值；`palloc()` 的 `0`、借用记账和归还不变，当时计划将 Server Q9 留给 B4。2026-12-15 调整为由 [B1.1](tcp-server-manual-port-allocation-plan.md) 修复，B4 复验。产品、测试、文档分别审查与提交。
 
 验收：在自动模式分别用 `port=None` 和显式 `port=0` 调用两端接口，对端用返回值直连，并核对接收 socket 上的本地端口；Client 手动绑定被抢占时，返回值应为替换后的实际端口。两份 TCP API 说明和变更记录明确返回值不再是 OS 选口标记。

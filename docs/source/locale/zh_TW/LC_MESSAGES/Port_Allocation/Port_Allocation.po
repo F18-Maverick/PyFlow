@@ -181,17 +181,21 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "維護兩個獨立的分配「方向」："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**附加分配** – 游標從 ``port+1`` 開始，並在埠交出*之前*按 ``port_add_step`` 前進，因此首次實際傳回的附加埠是 "
+"``port + 1 + port_add_step``（預設步長下為 ``port+2``）。前進與回掃都會跳過共用借用表中已有的埠。當游標將越過 "
+"``max_port`` 時，回掃從 ``port+1`` 向上以 ``port_add_step`` 為步長掃描到 "
+"``max_port``（含），並傳回第一個空閒候選。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -245,29 +249,41 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "附加分配的工作原理如下："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
-msgstr "如果下一個附加步驟將超過最大允許值，則分配器會掃描附加方向上的所有剩餘連接埠（從「port+1」開始，按下「port_add_step」步進，直到但不包含「max_port」）。傳回尚未在全域分配清單中的第一個連接埠。如果沒有找到，附加分配將會失敗。"
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
+msgstr ""
+"如果下一個附加步將超過最大允許值，分配器會掃描附加方向上的所有剩餘埠（從 ``port+1`` 開始，按 ``port_add_step`` 步進，直到 "
+"``max_port``，含該值）。它取第一個不在共用借用表中且不低於本機特權下界的埠作為試綁候選。如果找不到，附加選擇失敗。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
-msgstr "否則，附加指標前進“port_add_step”，將新連接埠新增至全域分配清單中，並傳回該連接埠。"
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
+msgstr ""
+"否則，附加指標按 ``port_add_step`` "
+"前進。如果新候選已經在共用借用表中或低於本機特權下界，則跳過它並執行上面的完整範圍掃描；否則它成為試綁候選。只有在下面的試綁與複核都成功後，它才會被加入借用表。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "減法分配對稱地工作，從“port”向下掃描到（但不包括）“min_port”。"
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
+msgstr ""
+"減法分配對稱地運作，從 ``port - port_add_step`` 向下掃描到 "
+"``min_port``（含）。它會跳過已借出的埠和低於本機特權下界的埠。主埠 ``port`` 保留，不作為候選。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -279,28 +295,40 @@ msgstr "手動模式下的 pfree() 行為"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "當透過“pfree(port)”釋放連接埠時："
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "此連接埠將從全域分配清單（如果存在）中刪除。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "附加指標透過“port_add_step”**遞減**。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "減法指標透過“port_add_step”**增加**。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "無論最初分配連接埠的方向如何，都會發生這些指標調整。這允許在將來的分配中重複使用釋放的連接埠。"
+"The number is removed from the shared loan table."
+msgstr ""
+"該號碼從共用借用表中刪除。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"只調整借出該號碼的方向對應的游標；另一個方向的游標不移動。歸還的號碼可以再次在該方向借出。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"等待中的呼叫者會被通知。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"歸還主監聽埠、``0``、範圍外的號碼、未借出的號碼，或已經歸還且尚未再次借出的號碼都會被忽略；借用表、兩個游標與登記都不會改變。歸還的號碼可以再次借出，因此之後用舊號碼再次呼叫 "
+"``pfree`` 屬於呼叫者誤用，可能釋放新的借用。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -398,15 +426,24 @@ msgid ""
 "instance ID is the previous ID + 1."
 msgstr "如果日誌檔案存在，則讀取先前實例的清單。下一個實例 ID 是前一個 ID + 1。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:240
-#: d960399ac2d34c23b9c9c5a43f44e1e3
+#: ../../source/Port_Allocation/Port_Allocation.rst:269
+#: 973e92e3161c47c99b8ca59a5e95a6b6
 msgid ""
-"If the user‑supplied port falls into a band one full range around the "
-"last recorded instance — that is, between ``last.min_port - port_add_step"
-" * port_range_num - 1`` and ``last.max_port + port_add_step * "
-"port_range_num + 1`` — it is moved to the fixed value ``last.max_port + "
-"port_add_step * port_range_num + 1`` to prevent overlap."
+"On the server, every live registration is checked, not just the last row. If "
+"the user‑supplied port falls into a band one full range around a live "
+"registration — from ``entry.min_port - port_add_step * port_range_num - 1`` "
+"(inclusive) up to ``entry.max_port + port_add_step * port_range_num + 1`` "
+"(exclusive) — it is moved above that band to the fixed value "
+"``entry.max_port + port_add_step * port_range_num + 1``. This also avoids "
+"ranges that touch only at an endpoint. The final ``self.port`` is used for "
+"the new record, the reserved-port list and both allocation cursors; the "
+"originally supplied port is not retained."
 msgstr ""
+"伺服器會檢查所有有效登記，而不僅僅是最後一行。如果使用者提供的埠落入某個有效登記周圍一個完整範圍的區間——從 ``entry.min_port - "
+"port_add_step * port_range_num - 1``（含）到 ``entry.max_port + port_add_step * "
+"port_range_num + 1``（不含）——它會被移動到該區間之上的固定值 ``entry.max_port + port_add_step * "
+"port_range_num + 1``。這樣也會避開僅在端點相接的範圍。最終的 ``self.port`` "
+"用於新登記、保留埠清單和兩個分配游標；原始提供的埠不再保留。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:247
 #: 706c902c60294d9cae3c7930ab6d6f0d
@@ -496,24 +533,33 @@ msgstr "公共API定義"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### 伺服器端連接埠分配 API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
-msgstr "傳回可用的連接埠號碼。在自動模式下，返回``0``。在手動模式下，它從配置的範圍返回一個特定端口，無限期地重試，直到端口可用。"
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
+msgstr ""
+"``palloc()`` 傳回一個可用埠號。自動模式下傳回 "
+"``0``。手動模式下傳回設定範圍內的具體埠，且永遠不會傳回主監聽埠或該伺服器已經借出的埠。所有候選都借出時，它會等待有效歸還，並在 0.1 "
+"秒後重新檢查，沒有固定的借用逾時。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
-msgstr "釋放先前透過 palloc() 獲得的連接埠。在自動模式下，這不會執行任何操作。在手動模式下，它將連接埠從內部分配清單中刪除並調整分配指標。"
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
+msgstr ""
+"``pfree(port)`` 釋放先前透過 ``palloc()`` "
+"取得的埠。自動模式下不執行任何操作。手動模式下，有效歸還刪除一筆借用，並只調整該方向的游標。歸還主埠、``0``、範圍外的號碼、未借出的號碼或已經歸還的號碼都會被忽略。在同一伺服器上為每筆實際借用歸還一次；號碼再次借出後，用舊號碼再次呼叫 "
+"``pfree`` 會釋放新的借用。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -639,6 +685,428 @@ msgid ""
 "For details on the file transfer mechanism that uses these port "
 "allocation APIs, see :doc:`../File_Transfer/File_Transfer`."
 msgstr "有關使用這些連接埠分配 API 的文件傳輸機制的詳細信息，請參閱:doc:`../File_Transfer/File_Transfer`。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:90
+#: 28554b23ad0842f8a7d2fc4496f73646
+msgid ""
+"For a manual server, ``max_clients`` must satisfy ``0 < max_clients <= "
+"port_range_num`` and ``port_add_step`` must be positive. The complete "
+"interval from ``min_port`` to ``max_port`` must stay within ``1..65535``; "
+"both endpoints are allowed. The server checks the configured range and again "
+"the range it will record after moving its base to avoid a recorded range. An "
+"invalid configuration raises ``ValueError`` during initialisation: the range "
+"is not truncated, the server does not fall back to automatic mode, and it "
+"does not write a new registration or leave its lock file behind. Existing "
+"valid registrations are not rewritten. Automatic mode is not subject to "
+"these checks."
+msgstr ""
+"對於手動伺服器，``max_clients`` 必須滿足 ``0 < max_clients <= port_range_num``，且 "
+"``port_add_step`` 必須為正數。從 ``min_port`` 到 ``max_port`` 的完整區間必須保持在 "
+"``1..65535`` 內，兩個端點均可取。伺服器會檢查設定的範圍，並在為避開已有登記而移動基準後再次檢查將要登記的範圍。非法設定會在初始化時引發 "
+"``ValueError``：範圍不會被截斷，伺服器不會退回自動模式，也不會寫入新登記或留下鎖定檔。已有的有效登記不會被改寫。自動模式不受這些檢查約束。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**減法分配** – 從 ``port`` 開始，每次向下移動 ``port_add_step``（首次傳回的埠：``port - "
+"port_add_step``）。其回掃從 ``port - port_add_step`` 開始向下掃描到 "
+"``min_port``（含），跳過已借出的埠。主埠 ``port`` 本身永遠不會借出。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"在伺服器上，兩個方向共用一個借用表與一個條件變數。一個方向的分配與另一個方向的歸還或分配因此看到同一組借用，有效歸還還會喚醒等待的呼叫者。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
+msgstr ""
+"在手動模式下呼叫 ``palloc()`` "
+"時，它首先嘗試附加分配。如果附加分配選出一個候選，伺服器會在借出前先試綁它。否則嘗試減法分配。如果兩個方向都沒有可借出的候選（所有非特權候選都已借出或暫時被佔用），伺服器會在其實例條件變數上等待，0.1 "
+"秒後重試；有效歸還會喚醒等待的呼叫者。只有耗盡的那一輪會付出這段等待；成功的 ``palloc()`` "
+"會立即傳回。對於已登記範圍的用戶端，歸還埠會喚醒等待的呼叫者；外部持有者不會向用戶端發出訊號，因此用戶端也會在 0.1 "
+"秒後重查。這是重試間隔，不是借用的逾時。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"用戶端使用相同的起始游標、候選順序、步長以及包含邊界的回掃（相對於其本機基底）。它會跳過已借出的埠與在本機位址上屬於特權埠的埠，並在借出候選之前嘗試在 "
+"``client_host`` 上執行 ``bind()``。探測通訊端會關閉；它不會為呼叫者的通訊端保留該埠。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 08544247a2ea4c448c551d31d88096dc
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges and to the local "
+"unprivileged floor before registration. A configured privileged main port "
+"may remain when recorded-range avoidance did not move it and its range "
+"already has an unprivileged data candidate. A client prefers the server's "
+"port as its base, but can register its range elsewhere without changing the "
+"remote ``client.port``."
+msgstr ""
+"- ``port`` – 下面公式中的本機範圍基底（例如 65432）。對於手動伺服器，這是建構子提供的首選基底；最終的 ``self.port`` "
+"可能在登記前被移動到已有範圍之上以及本機非特權埠下界。設定的特權主埠僅在記錄範圍的避讓未移動它，且其範圍已有非特權資料候選時保留。用戶端優先使用伺服器的埠作為其基底，但也可以在不改變遠端 "
+"``client.port`` 的情況下將範圍登記到別處。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"停止伺服器會終止其手動範圍。沒有未歸還借用時，停止會刪除該伺服器的登記列；否則該列會保留到最後一筆未歸還借用被歸還，且主監聽埠保留項不視為借用。重複停止不能提前刪除該列，也不能刪除其他執行個體的登記列。用戶端登記屬於取得它的控制通訊端。斷開或替換該通訊端會停止新的借用，並且**只有在沒有埠借出時**才立即刪除該列。如果第二個用戶端隨後重複使用該 "
+"ID，對第一個用戶端遲到的 ``close()`` 會保留第二個用戶端的登記列。沒有剩餘項目時，日誌檔案會被刪除。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"伺服器停止後，等待中與之後的 ``palloc()`` 呼叫在自動與手動模式下都傳回 "
+"``None``，已停止的執行個體不能重新啟動。未歸還的手動借用仍可用 ``pfree(port)`` "
+"歸還；最後一次有效歸還會嘗試刪除保留的範圍登記。如果刪除因 I/O 錯誤失敗，歸還本身仍然有效，錯誤會傳播給呼叫者，原行會保留。之後呼叫 "
+"``stop()`` 會在不需要再次 ``pfree`` 的情況下重試刪除。``stop()`` "
+"註銷失敗也會傳播錯誤並使該行保持可重試；重試成功不會重新拋出過期錯誤。刪除仍按原記錄身分比對，不會啟動背景重試迴圈。 單一控制連線中斷不等於停止。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:106
+#: 86446f24345546d38e09ca68e4eea7ca
+msgid ""
+"At manual startup, after recorded-range avoidance and the complete-range "
+"check, automatic migration moves the main port to the local unprivileged "
+"floor while keeping the step size and step count. The resulting range may "
+"include privileged data candidates; ``palloc()`` skips them. A "
+"user-configured privileged main port is kept only when recorded-range "
+"avoidance did not move it and the configured range already has an "
+"unprivileged data candidate; this exception does not apply to automatically "
+"chosen bases. For example, with a floor of 1024, preferred port 800, step 1 "
+"and two range steps, the main port becomes 1024, the range is 1022–1027, and "
+"only 1026, 1027 and 1025 can be borrowed. If no complete compliant range is "
+"free, the constructor waits, releasing the registry lock between checks; it "
+"records no partial range and opens no listener while waiting. The final base "
+"is ``self.port``, not the constructor argument. An invalid configuration or "
+"an ordinary avoidance result outside ``1..65535`` still raises "
+"``ValueError``; waiting for a compliant range is not a configuration error."
+msgstr ""
+"手動啟動時，在完成對已登記範圍的避讓與完整範圍檢查後，自動遷移會在保持步長與步數的同時，將主埠移動到本機非特權埠下界。結果範圍可能包含特權資料候選；``palloc()`` "
+"會略過它們。使用者設定的特權主埠僅在記錄範圍的避讓未移動它，且所設定範圍已有非特權資料候選時保留；此例外不適用於自動選出的基底。例如，下界 "
+"1024、首選埠 800、步長 1、範圍步數 2 時，主埠變為 1024，範圍為 1022–1027，只能借用 1026、1027 與 "
+"1025。如果不存在完整且空閒的合規範圍，建構器會等待，並在檢查之間釋放登記鎖；等待期間不寫入部分範圍，也不開啟監聽器。最終基準是 "
+"``self.port``，而不是建構參數。非法設定或一般避讓結果超出 ``1..65535`` 時仍拋出 "
+"``ValueError``；等待合規範圍不屬於設定錯誤。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:332
+#: 01a48963e72d43958dfd2cab61d4b781
+msgid ""
+"Startup selection for a manual server also applies the privilege-floor rule: "
+"automatic migration chooses a main port at or above the local unprivileged "
+"floor, while a configured privileged main port may remain only when "
+"recorded-range avoidance did not move it and its range already has an "
+"unprivileged data candidate. It waits without the registry lock when no "
+"complete compliant range is free. While waiting it adds no row and does not "
+"rewrite the valid registrations already on disk. The row it eventually "
+"writes uses the final ``self.port`` and range; invalid configuration or an "
+"out-of-range avoidance result still raises ``ValueError`` instead of "
+"waiting."
+msgstr ""
+"手動伺服器的啟動選擇也適用非特權埠下界規則：自動遷移選擇達到本機非特權埠下界的主埠，而設定的特權主埠僅在記錄範圍的避讓未移動它，且其範圍已有非特權資料候選時保留。沒有完整合規空閒範圍時，它會釋放登記鎖並等待。等待期間不新增登記列，也不改寫磁碟上已有的有效登記。最終寫入的登記列使用最終的 "
+"``self.port`` 與範圍；非法設定或越界的避讓結果仍拋出 ``ValueError``，而不是等待。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"伺服器在釋放借用條件變數後，於 ``self.host`` "
+"上試綁選中的候選，沿用與用戶端相同的獨占本機綁定規則，且不進行位址重複使用。綁定衝突會在本次呼叫中跳過該候選。試綁成功後，伺服器重新取得條件變數，並在記錄借用前複核執行個體仍在執行、目前特權下界以及該號碼仍然未被借出；隨後探測 "
+"socket 關閉。當所有非特權候選都已借出或被佔用時，呼叫會在已登記的同一範圍內等待；它不會因暫時佔用而遷移主埠，也不會為此拋出 "
+"``PermissionError``。如果伺服器執行期間所有資料候選都成為特權埠，借用會拋出 "
+"``PermissionError``。登記、已有借用、主監聽和已有連線保持不變；每次後續借用都會重新檢查下界，因此恢復下界後，同一執行個體無需重新啟動或重新連線即可再次借用。直接呼叫 "
+"``palloc()`` 時只傳回號碼，呼叫者仍負責實際綁定與歸還借用；探測不構成保留。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**為擴充建立已綁定 socket**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"優先使用 ``server.create_bound_socket()``，而不是分開呼叫 ``palloc()`` 與綁定。傳回的 IPv4 TCP "
+"socket 已綁定在 ``server.host`` 上，但既未監聽也未連線。自動模式下 socket 綁定埠 "
+"``0``，由作業系統選擇埠。手動模式下，如果埠在實際綁定前被搶占，會歸還該借用並在同一登記內嘗試另一個埠；設定過程不會切換到埠 ``0``。使用 "
+"``getsockname()`` 讀取實際位址。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"兩種形式都會關閉 socket，並在手動模式下恰好歸還一次其借用。不要對該埠呼叫 ``pfree()``，不要複製或轉移 socket "
+"的描述符，也不要將其埠傳給會建立第二個 socket 的低階檔案傳輸方法。還要關閉透過 ``sock.makefile()`` 開啟的流：它們可能使 "
+"socket 保持開啟。控制連線中斷後，已綁定 socket 仍可使用，且不會被 `stop()` 關閉；由持有者關閉它，其手動借用會在 socket "
+"及其最後一個流關閉時歸還。如果伺服器已停止或在設定期間停止，建立會拋出 ``RuntimeError``；非衝突綁定錯誤會清理 socket "
+"與借用，並傳播原始錯誤。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: e9af627de80e4fa1bbea171e21bc5b57
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once. Internal file, "
+"public-key, resume and relay operations also consume only a real manual "
+"loan. If a fixed hook returns a number that is also held as an unrelated "
+"real loan, built-in ``pfree()`` is not called and that unrelated loan "
+"remains. When both ``palloc()`` and ``pfree()`` are overridden, the paired "
+"``pfree()`` hook still receives the original fixed number. A custom "
+"``pfree()`` that calls the base implementation is responsible for not "
+"releasing an unrelated real loan; an explicit caller port remains the "
+"caller's responsibility."
+msgstr ""
+"如果你重寫 ``palloc()``，從自己的池中提供固定號碼而不從伺服器登記中借用，PyFlow 會將其視為固定埠。你的擴充仍需負責將其歸還到該池；該 "
+"socket 不會歸還這個號碼。已停止的伺服器會在呼叫此鉤子之前拒絕 "
+"``create_bound_socket()``。鉤子傳回值與綁定前狀態會再次檢查；如果 ``stop()`` "
+"在實際綁定前勝出，目前候選會被清理，建立不會綁定並拋出 ``RuntimeError``。綁定後停止仍會導致交付失敗，關閉 socket "
+"並歸還一次真實借用。 檔案、公鑰、續傳與轉送等內部操作也只消費真實的手動借用。如果固定鉤子傳回的號碼同時被另一筆真實借用持有，不會呼叫內建 "
+"``pfree()``，那筆無關借用會保留。同時重寫 ``palloc()`` 與 ``pfree()`` 時，配對的 ``pfree()`` "
+"鉤子仍會收到原固定號碼。自訂 ``pfree()`` 若呼叫基底實作，需自行避免釋放無關的真實借用；呼叫者顯式指定的埠仍由呼叫者負責。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:466
+#: e0ce36d8ddf6443aa3ff8f31bf82f487
+msgid ""
+"**Temporary listeners and their loans**"
+msgstr ""
+"**臨時監聽器及其借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:468
+#: bc24f3b65aee4a928a4a18c50c3c2688
+msgid ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"reserves the listening port that its listener thread owns. Only an omitted "
+"or ``None`` port calls ``palloc()``: manual mode borrows a real loan and "
+"automatic mode binds port ``0``. Explicit ``0`` and nonzero ports never "
+"borrow or return a loan, even when the number is already borrowed by the "
+"caller; that caller remains responsible for its own loan. The returned port "
+"is the actual listening port, including an OS-assigned port and a "
+"replacement obtained by a manual reborrow in the same registration."
+msgstr ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"會保留由其監聽執行緒持有的監聽埠。只有省略 ``port`` 或傳入 ``None`` 時才呼叫 "
+"``palloc()``：手動模式借出真實借用，自動模式綁定埠 ``0``。顯式 ``0`` "
+"與非零埠從不借出或歸還借用，即使該號碼已被呼叫者借出；呼叫者仍需自行負責該借用。傳回的埠是實際監聽埠，包括作業系統分配的埠以及在同一登記內手動重借得到的替換埠。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:487
+#: f473fbf587184c758b555c7dcc4e5021
+msgid ""
+"A manually borrowed listener uses the exclusive local-binding rules (it does "
+"not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes "
+"the socket and returns it exactly once on normal or abnormal exit. Socket "
+"creation, bind, listen or thread-start failures close the socket and return "
+"the loan still held. The listener is delivered only after its worker thread "
+"starts and successful delivery is published under the same stop state used "
+"by ``stop()``, before ``create_temporary_server`` returns; the handler is "
+"not called before publication. If ``stop()`` wins before publication, "
+"creation raises ``RuntimeError``, the worker exits, and the socket and real "
+"loan are cleaned up once. If publication wins, the listener remains with its "
+"holder even if ``stop()`` runs before creation returns, and a later "
+"``stop()`` does not close it. Setting ``stop_event`` only requests exit: "
+"join the thread and verify the port can be bound and the loan record before "
+"reusing the number. The holder stops a delivered listener with the event. An "
+"explicit caller loan remains with the caller when the listener exits. A "
+"cancelled borrow raises ``RuntimeError``; a manual permission failure "
+"propagates from ``palloc``."
+msgstr ""
+"手動借出的監聽器使用獨占本機綁定規則（不設定 ``SO_REUSEADDR``），並持有其借用，直到監聽執行緒關閉 socket "
+"並在正常或異常退出時恰好歸還一次。socket 建立、綁定、監聽或執行緒啟動失敗，都會關閉 socket "
+"並歸還仍持有的借用。監聽器僅在其工作執行緒啟動後，且成功交付在 ``create_temporary_server`` 傳回之前、與 "
+"``stop()`` 相同的停止狀態下發布，才算交付；handler 在發布前不會被呼叫。如果 ``stop()`` 在發布前勝出，建立會拋出 "
+"``RuntimeError``，工作執行緒退出，socket 與真實借用只清理一次。如果發布勝出，即使 ``stop()`` "
+"在建立傳回前執行，監聽器仍歸持有者，後續 ``stop()`` 不會關閉它。設定 ``stop_event`` "
+"只是要求退出：請等待執行緒結束，確認埠可重新綁定且借用記錄已更新後再重複使用該號碼。持有者透過事件停止已交付的監聽器。顯式呼叫者借用會在監聽器退出後仍歸呼叫者所有。取消的借用會拋出 "
+"``RuntimeError``；手動權限失敗會從 ``palloc`` 傳播。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:488
+#: 5fb03b4dfb134f908de6a635910d51ef
+msgid ""
+"**Temporary outbound connections and their loans**"
+msgstr ""
+"**臨時出站連線及其借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:490
+#: 7e97185533344e6aa79c3765e74a0887
+msgid ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)`` follows the instance policy only when ``bind_port`` is "
+"omitted or ``None``. Manual mode calls ``palloc()`` and may wait for a "
+"usable range port; the actual bind uses the exclusive rule and reborrows in "
+"the same registration if it loses a race. Automatic mode calls ``palloc()``, "
+"receives port ``0`` and lets the OS choose the port without a manual loan. "
+"Explicit ``0`` always asks the OS, even in manual mode, and is the migration "
+"path for the old default outbound behavior. Explicit nonzero ports bind "
+"exactly that number, do not call ``palloc()`` and never reborrow, even when "
+"the number is already borrowed by the caller; the caller remains responsible "
+"for that loan."
+msgstr ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)`` 僅在省略 ``bind_port`` 或傳入 ``None`` 時遵循實例分配策略。手動模式呼叫 "
+"``palloc()``，可能等待可用的範圍埠；實際綁定使用獨占規則，如果競爭失敗則在同一登記內重新借用。自動模式呼叫 ``palloc()``，得到埠 "
+"``0``，由作業系統選擇埠且不產生手動借用。顯式 ``0`` "
+"即使在手動模式下也始終要求作業系統選埠，是保留舊預設出站行為的遷移方式。顯式非零埠會精確綁定該號碼，不呼叫 "
+"``palloc()``，並且從不重新借用，即使該號碼已被呼叫者借出；呼叫者仍需負責該借用。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:517
+#: aaefa64d2a784136a3105445ba5cd1df
+msgid ""
+"A successful manual borrow belongs to the returned socket and is returned "
+"exactly once when the socket and its last ``makefile()`` stream close. EOF, "
+"a receiver error, explicit close and ``stop_event`` close the socket; an "
+"open stream can defer the return. Socket-creation, bind, connect and "
+"receiver-thread-start failures close the socket and return the loan still "
+"held. The receiver is delivered only after its worker thread starts and "
+"successful delivery is published under the same stop state used by "
+"``stop()``, before ``create_temporary_client`` returns; ``on_data`` is not "
+"called before publication. If ``stop()`` wins before publication, creation "
+"raises ``RuntimeError``, the receiver exits, and the socket and real loan "
+"are cleaned up once. If publication wins, the socket remains usable through "
+"a later ``stop()`` even if ``stop()`` runs before creation returns, and its "
+"holder controls further reads, writes and the final close. The receiver "
+"thread closes the socket on every exit, and ``stop_event`` only requests "
+"exit, so join the thread and check the loan record before reusing the "
+"number. The actual source port is the socket's ``getsockname()`` port. A "
+"manual socket rejects ``dup()``, ``detach()`` and, where available, "
+"``share()``."
+msgstr ""
+"成功的手動借用歸傳回的 socket 所有，並且恰好在 socket 及其最後一個 ``makefile()`` "
+"流關閉時歸還一次。EOF、接收錯誤、顯式關閉和 ``stop_event`` 都會關閉 socket；仍開啟的流可以延後歸還。socket "
+"建立、綁定、連線和接收執行緒啟動失敗會關閉 socket "
+"並歸還仍持有的借用。接收器僅在其工作執行緒啟動後，且成功交付在該方法傳回之前、停止狀態下發布，才算交付；``on_data`` 在發布前不會被呼叫。如果 "
+"``stop()`` 在發布前勝出，建立會拋出 ``RuntimeError``，接收器退出，socket 與真實借用只清理一次。如果發布勝出，即使 "
+"``stop()`` 在建立傳回前執行，socket 在後續 ``stop()`` "
+"後仍可使用，持有者控制後續讀取、寫入與最終關閉。接收執行緒在每次退出時都會關閉 socket，而 ``stop_event`` "
+"只是要求退出，因此請等待執行緒結束，並在重複使用該號碼前檢查借用記錄。實際來源埠是該 socket 的 ``getsockname()`` 埠。手動 "
+"socket 拒絕 ``dup()``、``detach()`` 以及（如果平台支援）``share()``。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**檔案與公鑰傳送使用本次操作的借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"伺服器內建的檔案、目錄、多檔案、公鑰與續傳傳送依相同實例策略借用來源埠。真實手動借用使用獨占規則綁定傳輸 "
+"socket；如果實際綁定競爭失敗，會歸還該借用並在同一登記內使用另一個埠，而不是作業系統分配的埠。傳輸使用實際來源埠；傳送操作退出時歸還目前借用。自動模式以及自訂 "
+"``palloc()`` 鉤子傳回的固定號碼維持原有的直接綁定行為。不是真實手動借用的固定非零來源埠，包括傳給低層 "
+"``file_transfer_mode`` "
+"的號碼，在本機綁定或連線衝突時仍保留回退到作業系統分配埠的原有行為。接收與轉送監聽器維持各自獨立的綁定與公告埠規則。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

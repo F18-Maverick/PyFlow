@@ -438,11 +438,6 @@ msgstr ""
 "「file_transfer_server_recv_server_start(client_id, client_socket, "
 "command, new_save_path=None, file_name=None)」により新しいスレッドを作成します。"
 
-#: ../../source/File_Transfer/File_Transfer.rst:220
-#: ee8cdc9ae93c4579a05e37b32c86f705
-msgid "Allocates a transfer port with ``palloc()``."
-msgstr "``palloc()`` で転送ポートを割り当てます。"
-
 #: ../../source/File_Transfer/File_Transfer.rst:221
 #: ac8a87e1e481417284d90ba8cb843415
 msgid ""
@@ -451,14 +446,6 @@ msgid ""
 msgstr ""
 "「file_transfer_mode_recv(host, port, client_socket, client_id, "
 "new_save_path, file_name, command)」を呼び出します。"
-
-
-#: ../../source/File_Transfer/File_Transfer.rst:234
-#: 9fe861572b8746aeaa8266d8d30f963f
-msgid ""
-"After the transfer completes (or fails), the port is released with "
-"``pfree()``."
-msgstr "転送が完了（または失敗）すると、ポートは ``pfree()`` で解放されます。"
 
 #: ../../source/File_Transfer/File_Transfer.rst:241
 #: 3e4e81fa8cea4ef5ab2a39602eb29355
@@ -1611,6 +1598,159 @@ msgid ""
 "For details on port allocation, see the Port Allocation API sections in "
 "those documents."
 msgstr "ポート割り当ての詳細については、これらのドキュメントの「ポート割り当て API」セクションを参照してください。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:687
+#: 4fa61f88283143a8821c9a43fbb2a6ae
+msgid ""
+"On the Server, `stop()` is terminal for port allocation. Waiting and later "
+"``palloc()`` calls return ``None`` in both modes, and file, public-key and "
+"relay work waiting for a local port cancels without binding or connecting; "
+"``0`` still means an OS-assigned port while the instance is running. A send "
+"retry that has already started may finish its current in-flight bind or "
+"connect, but once stop wins no later retry binds, connects or reborrows; the "
+"current operation closes its socket and returns its real loan once. A live "
+"Server keeps its existing retry, same-registration reborrow and fixed-port "
+"fallback behavior. A manual range with outstanding loans stays registered "
+"until the last loan is returned. A single control-connection disconnect does "
+"not stop the Server."
+msgstr ""
+"サーバーでは、`stop()` はポート割り当てを終了状態にします。両方のモードで、待機中およびその後の ``palloc()`` 呼び出しは "
+"``None`` を返し、ローカルポートを待つファイル、公開鍵、リレーの処理はバインドや接続を行わずにキャンセルされます。インスタンスが動作中は "
+"``0`` が引き続き OS "
+"割り当てポートを意味します。開始済みの送信リトライは実行中のバインドまたは接続を完了することがありますが、停止が勝った後は後続のリトライがバインド、接続、再借用を行いません。現在の処理はソケットを閉じ、実際の借用を "
+"1 "
+"回返却します。動作中のサーバーは既存のリトライ、同一登録内の再借用、固定ポートのフォールバック動作を維持します。未返却の貸出がある手動範囲は、最後の貸出が返却されるまで登録されたままです。制御接続が "
+"1 本切断されてもサーバーは停止しません。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:678
+#: adc12fbf03ce435da00c34425cf4808f
+msgid ""
+"On the Server, a manual borrow trial-binds its candidate on the server "
+"address without holding the loan lock and skips privileged or temporarily "
+"occupied candidates. If all nonprivileged candidates are lent or occupied, "
+"file, public-key and relay work waits in the same registered range; if the "
+"running range has no unprivileged data candidate, the affected borrow raises "
+"``PermissionError`` and only that operation fails. The registration, "
+"existing loans, main listener and existing connections stay, and later "
+"borrows recheck the floor, so restoring it lets the same Server continue "
+"without restart or reconnect. A probe does not reserve the number for the "
+"caller's actual bind; bare ``palloc()`` callers still bind it themselves and "
+"return the loan."
+msgstr ""
+"サーバーでは、手動借用は借用ロックを保持せずにサーバーアドレス上で候補を試しバインドし、特権または一時的に使用中の候補をスキップします。すべての非特権候補が貸出中または使用中の場合、ファイル、公開鍵、リレーの処理は同じ登録済み範囲で待機します。実行中の範囲に非特権データ候補がない場合、影響を受ける借用は "
+"``PermissionError`` "
+"を発生させ、その操作だけが失敗します。登録、既存の借用、メインリスナー、既存の接続はそのまま残り、後続の借用は下限を再確認するため、下限を復元すれば同じサーバーを再起動や再接続なしで続けられます。プローブは呼び出し元の実際のバインドのために番号を予約しません。``palloc()`` "
+"を直接呼び出す呼び出し元は自分でバインドし、借用を返却する必要があります。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:712
+#: 94b96f2e816b4f13a493ea45a46f1026
+msgid ""
+"For built-in Server file, folder, multiple-file, public-key and resume "
+"sends, a real manual borrow supplies the source port, an actual bind "
+"conflict returns that loan and reborrows in the same registration, and the "
+"transfer uses the actual source port rather than falling back to port ``0``. "
+"Automatic mode and fixed numbers returned by a custom ``palloc()`` hook keep "
+"their previous direct-bind behavior. A fixed nonzero source port that is not "
+"a real manual loan, including one passed to low-level "
+"``file_transfer_mode``, retains the original fallback to an OS-assigned "
+"source port on a local bind or connect conflict. When such an operation "
+"exits, only its real manual loan is returned. A fixed number from a custom "
+"hook is not passed to the built-in ``pfree``; a paired custom ``pfree`` hook "
+"still receives the original number, and a custom hook that calls the base "
+"implementation is responsible for not releasing an unrelated real loan."
+msgstr ""
+"サーバー組み込みのファイル、フォルダー、複数ファイル、公開鍵、再開の送信では、実際の手動借用が送信元ポートを提供します。実際のバインドが競合した場合はその借用を返却して同じ登録内で再借用し、転送はポート "
+"``0`` にフォールバックせず実際の送信元ポートを使用します。自動モードおよびカスタム ``palloc()`` "
+"フックが返す固定番号は、従来の直接バインド動作を維持します。実際の手動借用ではない固定の非ゼロ送信元ポートは、低レベル "
+"``file_transfer_mode`` に渡されたものを含め、ローカルのバインドまたは接続競合時に OS "
+"割り当ての送信元ポートへの従来のフォールバックを維持します。 "
+"このような操作が終了すると、実際の手動借用のみが返却されます。カスタムフックからの固定番号は組み込みの ``pfree`` "
+"に渡されません。ペアのカスタム ``pfree`` "
+"フックは元の番号を受け取り、基底実装を呼び出すカスタムフックは無関係な実際の借用を解放しない責任があります。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:271
+#: 752242fd3cd24b13885bd1fda53aadf2
+msgid ""
+"Obtains a transfer-port candidate through the configured allocation policy. "
+"Automatic mode uses ``palloc()`` returning ``0`` and lets the OS choose. A "
+"real manual borrow supplies the operation's loan."
+msgstr ""
+"設定された割り当てポリシーで転送ポートの候補を取得します。自動モードは ``0`` を返す ``palloc()`` を使用し、OS "
+"に選択させます。実際の手動借用はその操作の借用を提供します。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:277
+#: 9b04938a8b474bb9899c0b65e6ae78a6
+msgid ""
+"This low-level receive function binds and listens on the actual port. In "
+"manual mode it binds with the loan's exclusive rule; an actual bind conflict "
+"returns that loan and reborrows in the same registration instead of using "
+"port ``0``. It sends the actual listener port back to the client (as "
+"``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's "
+"connection, and performs the protocol steps described in "
+":ref:`file-transfer-protocol`. The received file is saved under "
+"``received_files/`` (or a subdirectory if a folder transfer was requested)."
+msgstr ""
+"この低レベル受信関数は実際のポートでバインドして待ち受けます。手動モードでは借用の排他規則でバインドし、実際のバインドが競合した場合はポート ``0`` "
+"を使用せず、その借用を返却して同じ登録内で再借用します。実際のリスナーポートをクライアントに返し（``/server_file_transfer_port "
+"<port> <fid> <stamp>``）、クライアント接続を受け入れ、:ref:`file-transfer-protocol` "
+"に記載されたプロトコル手順を実行します。受信したファイルは ``received_files/`` "
+"の下（フォルダー転送が要求された場合はそのサブディレクトリ）に保存されます。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:300
+#: 91830f8a83fd4c18bcf36001180c1f69
+msgid ""
+"When listening ends, the listener socket closes and returns the current "
+"loan; the accepted data socket and its body thread do not own that loan. "
+"Request validation, port announcement, accept and body-thread handoff "
+"failures close the listener and return the loan, and a failed body-thread "
+"handoff also releases the receive record. Automatic mode and fixed numbers "
+"keep the previous listener fallback, including binding port ``0`` and "
+"advertising the port from ``getsockname()``. On an unexpected low-level "
+"listener setup error, ``file_transfer_mode_recv`` closes its socket and "
+"propagates the original exception to a direct caller; the built-in receive "
+"entry catches it at its boundary after that cleanup and still returns the "
+"loan. Explicit cancellation and invalid-request exits remain returns."
+msgstr ""
+"待受が終了すると、リスナーソケットが閉じて現在の借用を返却します。受け入れたデータソケットとその本文スレッドはその借用を所有しません。要求検証、ポート告知、接続受け入れ、本文スレッドの引き継ぎに失敗すると、リスナーを閉じて借用を返却し、本文スレッドの引き継ぎ失敗では受信レコードも解放します。自動モードと固定番号は、ポート "
+"``0`` へのバインドと ``getsockname()`` からのポート告知を含む従来のリスナーフォールバックを維持します。 "
+"低レベルでの予期しないリスナー起動エラーでは、``file_transfer_mode_recv`` "
+"はソケットを閉じ、直接の呼び出し元に元の例外を伝播します。組み込みの受信入口はそのクリーンアップ後に境界で例外を捕捉し、借用を返却します。明示的なキャンセルと不正な要求の終了は従来どおり "
+"return します。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:121
+#: 1abbb80bccb348ea978a2167782ae3d5
+msgid ""
+"The Server's native relay-upload listener uses the forwarding relay's real "
+"manual loan when one is available. The listener binds with the loan's "
+"exclusive rule and, if the actual bind loses a race, returns that loan and "
+"reborrows in the same registration instead of using port ``0``; the "
+"four-token reply advertises the actual listening port. Automatic mode and "
+"fixed numbers returned by a custom or replacement ``palloc`` hook keep the "
+"previous fallback. For a fixed number that is not a real manual loan, "
+"internal cleanup notifies an overridden ``pfree`` hook with the original "
+"number but does not call the built-in ledger, so an unrelated real loan with "
+"that number is preserved; a custom ``pfree`` that calls the base "
+"implementation is responsible for avoiding such a release. The downstream "
+"target connections, the forwarded target/FID mapping and the forwarding "
+"protocol are unchanged."
+msgstr ""
+"サーバーのネイティブ転送アップストリームリスナーは、利用可能な場合は転送リレーの実際の手動借用を使用します。リスナーは借用の排他規則でバインドし、実際のバインドが競合に負けた場合はポート "
+"``0`` を使用せず、その借用を返却して同じ登録内で再借用します。4 トークンの応答は実際の待受ポートを告知します。自動モードおよびカスタムまたは代替 "
+"``palloc`` "
+"フックが返す固定番号は従来のフォールバックを維持します。実際の手動借用ではない固定番号では、内部クリーンアップは元の番号で上書きされた "
+"``pfree`` フックに通知しますが、組み込み台帳は呼び出しません。そのため同じ番号の無関係な実際の借用は保持されます。基底実装を呼び出すカスタム "
+"``pfree`` は、そのような解放を避ける責任があります。ダウンストリームのターゲット接続、転送先/FID の対応、転送プロトコルは変更されません。"
+
+#: ../../source/File_Transfer/File_Transfer.rst:1015
+#: eddcbdfddf23467d8522bbb5116cc2ac
+msgid ""
+"The relay-upload listener reopened for a replay follows the same "
+"manual-loan, same-registration reborrow and actual-port announcement rules "
+"as a first forward. Replay keeps the upstream and child FIDs, the route's "
+"completed set and the downstream protocol unchanged."
+msgstr ""
+"再生のために再び開かれる転送アップストリームリスナーは、初回転送と同じ手動借用、同じ登録内での再借用、実際のポート告知の規則に従います。再生はアップストリームと子 "
+"FID、ルートの完了済み集合、ダウンストリームプロトコルを変更せずに維持します。"
 
 #~ msgid ""
 #~ "The protocol uses a set of "

@@ -141,6 +141,34 @@ All parameters have default values:
 - ``is_enable_real_time_network_speed``: Default is ``True``
   (``False`` measures no speed; every speed value is ``None``)
 
+Manual mode applies additional validity rules at construction.
+``max_clients`` must satisfy ``0 < max_clients <= port_range_num`` and
+``port_add_step`` must be positive. The complete range
+``[port - port_add_step * port_range_num, port + 1 + port_add_step *
+port_range_num]`` must remain within ``1..65535``, including after the
+server moves its base to avoid a recorded range; both endpoints are
+allowed. An invalid manual configuration raises ``ValueError`` before a
+new range is recorded, leaves no lock file, and does not modify valid
+existing registrations. The range is not clipped and the server does not
+fall back to automatic mode. Automatic mode is not subject to these
+checks.
+
+Manual startup applies the privilege-floor rule. Automatic migration moves the
+main port to the local unprivileged floor and may move the whole range above
+recorded ranges, preserving the step size and step count. The final range may
+contain privileged data candidates, which borrowing skips. A user-configured
+privileged main port is kept only when recorded-range avoidance did not move
+it and its range already has an unprivileged data candidate; this exception
+does not apply to automatically chosen bases. With a floor of 1024, preferred
+port 800, step 1 and two range steps, the main port becomes 1024, the range is
+1022–1027, and only 1026, 1027 and 1025 can be borrowed. If no complete free
+compliant range exists, construction waits, releasing the registry lock
+between checks; it records no partial range and opens no listener while
+waiting. Read the final ``self.port`` after construction: the constructor
+argument is only the preferred base. An invalid configuration or an ordinary
+avoidance result outside ``1..65535`` still raises ``ValueError``; waiting for
+a compliant range is not a configuration error.
+
 The TCP Server Setup API will initialize all the necessary 
 parameters and resources for the TCP server.
 
@@ -209,8 +237,18 @@ the function `stop`. And the stop function has been defined as:
 
 `stop()` is terminal for the server instance. It disables listener delivery, shuts
 down and closes accepted control sockets and the listening socket, wakes the
-asyncio accept loop when used, retires session-owned transfer resources, releases
-the manually allocated server range, and persists interrupted transfer progress.
+asyncio accept loop when used, wakes callers waiting for a port, makes `palloc()`
+return ``None`` in both allocation modes, retires session-owned transfer resources,
+and persists interrupted transfer progress. File, public-key and relay work that
+is waiting for a local port receives ``None`` and cancels instead of binding port
+``0``. The manually allocated range is released at stop only when no manual loans
+remain; otherwise the last valid `pfree` releases it. The instance cannot restart,
+and a single control-connection disconnect is not a stop. If removing the
+retained registration fails, `stop()` reports the cleanup failure and leaves the
+original row retryable; a later `stop()` retries without another `pfree`, and a
+successful retry does not re-raise the stale error. The last valid `pfree` itself
+still takes effect before the cleanup error propagates. No background retry loop
+is started.
 
 The custom-command executor then rejects new submissions and wakes callers waiting
 for capacity. Queued futures are cancelled. An external `stop()` waits without a
@@ -919,14 +957,86 @@ are defined as:
     def create_temporary_client(self, server_host, server_port, bind_port=None, on_data=None)
 
 ``create_temporary_server`` returns ``(port, thread, stop_event)``: the actual
-listening port, the accept-loop thread and an event that stops the loop and
-frees the port. Passing ``port=None`` uses ``palloc()`` and raises ``RuntimeError``
-if no port can be allocated. If the bind port is ``0`` (explicitly or via
-``palloc()``), the returned port is the nonzero port chosen by the OS.
+listening port, the accept-loop thread and an event that requests the loop to
+stop. The listener is delivered only after its worker thread starts and that
+success is published under the stop state, before this method returns; the
+handler is not called before publication. If ``stop()`` wins before publication,
+creation raises ``RuntimeError``, the worker exits, and the socket and real
+manual loan are cleaned up once. If publication wins, the listener remains with
+its holder even if ``stop()`` runs before creation returns, and a later
+``stop()`` does not close it. Setting the event does not synchronously close the
+socket; join the thread and verify the port can be bound and the loan record
+before reusing the number. Passing ``port=None`` (or omitting it) uses
+``palloc()`` and raises ``RuntimeError`` if no port can be allocated. If the
+bind port is ``0`` (explicitly or via ``palloc()``), the returned port is the
+nonzero port chosen by the OS.
+
+Only an omitted or ``None`` port can borrow a manual loan. Explicit ``0`` and
+nonzero ports never borrow or return a loan, even when the number is already
+borrowed by the caller; that caller remains responsible for its own loan. A
+manually borrowed listener uses the exclusive local-binding rules (no
+``SO_REUSEADDR``), reborrows in the same registration if the actual bind loses
+a race, and owns its loan until the listener thread closes the socket and
+returns it once on normal or abnormal exit. Socket-creation, bind, listen and
+thread-start failures close the socket and return the loan still held. The
+returned port is the actual listening port, including an OS-assigned port or a
+manual replacement. A cancelled borrow raises ``RuntimeError``; a manual
+permission failure propagates from ``palloc``.
 
 ``create_temporary_client`` returns ``(client_socket, thread, stop_event)``:
 the connected socket, the receiver thread and an event whose ``set()`` ends
-that thread.
+that thread. The receiver is delivered only after its worker thread starts and
+that success is published under the stop state, before this method returns;
+``on_data`` is not called before publication. If ``stop()`` wins before
+publication, creation raises ``RuntimeError``, the receiver exits, and the
+socket and real manual loan are cleaned up once. If publication wins, the socket
+remains usable through a later ``stop()`` even if ``stop()`` runs before creation
+returns, and the holder controls reads, writes and the final close.
+
+With ``bind_port`` omitted or ``None``, ``create_temporary_client`` follows the
+instance allocation policy. Manual mode calls ``palloc()``, waits for a usable
+range port when the range is temporarily busy, binds the actual socket
+(reborrowing in the same registration if the bind loses a race) and connects.
+Automatic mode receives port ``0`` from ``palloc()``, so the OS chooses the
+port without a manual loan. Explicit ``0`` always asks the OS, even in manual
+mode; pass it to keep the old default outbound behavior. Explicit nonzero ports
+bind exactly that number, do not call ``palloc()`` and never reborrow, even if
+the caller already holds that number as a manual loan; the caller keeps that
+loan.
+
+A successful manual borrow belongs to the returned socket and is returned
+exactly once when the socket and its last ``makefile()`` stream close. EOF, a
+receiver error, explicit close and ``stop_event`` close the socket; an open
+stream can defer the return. Socket-creation, bind, connect and
+receiver-thread-start failures close the socket and return the loan still held.
+The receiver thread closes the socket on every exit, and setting ``stop_event``
+only requests exit: join the thread and check the loan record before reusing
+the number. The socket's actual source port is its ``getsockname()`` port. A
+manual socket rejects ``dup()``, ``detach()`` and, where available, ``share()``.
+
+Both temporary entry points raise ``RuntimeError`` after `stop()`, even when
+an explicit port is supplied. A temporary listener or client already delivered
+to its holder is not closed by `stop()`; the holder stops it through its event
+or closes the socket. `stop()` does not wait for unrelated extensions.
+
+.. _tcp-server-bound-socket:
+
+Server extension bound sockets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``create_bound_socket()`` returns an IPv4 TCP socket already bound on
+``server.host`` but not listening or connected. Use it with ``with`` or close it
+explicitly; read the actual address with ``getsockname()``. Automatic mode binds
+port ``0``. A manual borrow is owned by the returned socket until the socket
+and all of its ``makefile()`` streams close; if the port is taken before the
+actual bind, that loan is returned and another port in the same registration is
+tried. Do not call ``pfree()`` for its port, duplicate or transfer its
+descriptor, or pass its port to a low-level file API that creates a second
+socket. A delivered socket survives control-connection disconnect and `stop()`;
+a stopped server rejects creation, and stop during creation raises
+``RuntimeError``. See
+:doc:`../Port_Allocation/Port_Allocation` for usage examples and the fixed-port
+hook rule.
 
 .. _tcp-server-console-commands:
 
@@ -1046,12 +1156,43 @@ and server-initiated transfers. They handle the coordination
 of transfer ports, client connections, and the actual file 
 data transfer operations.*
 
-For built-in file transfers on the server, a nonzero port returned by ``palloc`` is
-best-effort. If a sender's local ``bind`` or ``connect`` reports a port
-conflict, it retries with an OS-assigned source port. If a receive or relay
-listener's ``bind`` conflicts, it binds port ``0`` and advertises the actual
-port returned by ``getsockname()``. An allocated listener port remains reserved
-until cleanup releases the original ``palloc`` value.
+For built-in Server file, folder, multiple-file, public-key and resume sends, a
+real manual borrow is owned by the operation. The sender binds the transfer
+socket with the loan's exclusive rule; an actual bind conflict returns that
+loan and reborrows in the same registration, and the transfer uses the resulting
+source port rather than falling back to port ``0``. Automatic mode and fixed
+numbers returned by a custom ``palloc`` hook keep their previous direct-bind
+behavior. A fixed nonzero source port that is not a real manual loan, including
+one passed to a low-level ``file_transfer_mode`` call, still retries from an
+OS-assigned source port on a local bind or connect conflict. The Server's native
+relay-upload listener uses the forwarding relay's real manual loan and actual
+upstream port; automatic and fixed-allocator fallback remain as described in
+:doc:`../File_Transfer/File_Transfer`.
+
+For built-in Server file, folder, multiple-file, public-key and resume receives,
+a real manual borrow is also owned by the receive operation. The low-level
+receive function binds the listener with the loan's exclusive rule; an actual
+bind conflict returns that loan and reborrows in the same registration. The
+transfer-port reply advertises the actual listening port, and the listener
+closes and returns the current loan when listening ends; the accepted data
+socket and its body thread do not own that loan. A listener that fails during
+setup, request validation, port announcement, accept or body-thread handoff
+closes its socket and returns the loan, and a failed body-thread handoff also
+releases the receive record.
+
+Automatic mode, fixed numbers returned by a custom ``palloc`` hook and direct
+low-level ``file_transfer_mode_recv`` calls with an explicit fixed source port
+keep the previous receive-listener fallback, including binding port ``0`` and
+advertising the actual port returned by ``getsockname()``.
+
+For all built-in Server send, public-key, resume, receive and forwarding
+transfers, a custom ``palloc`` hook that returns a fixed number without adding a
+manual loan is not recorded in the built-in ledger. Exiting the operation does
+not call the built-in ``pfree`` for that number, so an unrelated real loan with
+the same number remains. A paired custom ``pfree`` hook still receives the
+original number; a custom implementation that calls the base ``pfree`` is
+responsible for avoiding an unrelated release. An explicit caller port is never
+borrowed or returned by these operations.
 
 Client-to-server transfer flow:
 
@@ -1062,10 +1203,11 @@ Client-to-server transfer flow:
    thread: ``file_transfer_server_recv_server_start_thread`` for ``/file``
    and ``file_folder_transfer_server_recv_server_start_thread`` for
    ``/file_folder``.
-3. The server allocates an ephemeral transfer port 
-   with ``palloc`` and sends 
+3. The server obtains a transfer-port listener through the configured
+   allocation policy and sends
    ``/server_file_transfer_port <port> <fid> <stamp>``
-   back to the client.
+   back to the client. In manual mode the reply carries the actual listening
+   port of the operation loan; automatic and fixed ports keep their fallback.
 4. The client connects to that transfer port and sends 
    file metadata, including length-prefixed filename 
    and file size.
@@ -1129,11 +1271,14 @@ the server settings. The minimum allocatable port is
 and the maximum allocatable port is 
 ``self.port+1+self.port_add_step*self.port_range_num``.
 
-*Note: The ``self.port`` is the ``port`` argument of the
-server class. The ``self.port_add_step`` is the
-``port_add_step`` argument. And the
-``self.port_range_num`` is the ``port_range_num``
-argument.*
+*Note: The ``self.port`` starts as the ``port`` argument of the server
+class. For a manual server it may be moved above recorded ranges and to
+the local unprivileged floor before registration. A configured
+privileged main port may remain when recorded-range avoidance did not
+move it and its range already has an unprivileged data candidate. The
+recorded base and the range formulas above use the final ``self.port``.
+The ``self.port_add_step`` is the ``port_add_step`` argument, and the
+``self.port_range_num`` is the ``port_range_num`` argument.*
 
 There are some relevant methods that can be used:
 
@@ -1145,16 +1290,43 @@ There are some relevant methods that can be used:
 The `palloc` method allows you to get a port. When
 using this function, you don't need to worry about
 the port allocation mode, because an allocation mode
-detector is already implemented in this method.
+detector is already implemented in this method. In
+manual mode it never returns the main listening port
+or a port already lent by this server, and it waits for
+a valid return while every candidate is lent. After
+`stop()` it returns ``None`` in both allocation modes.
 The former ``file_palloc``/``file_pfree`` (additive) and ``spy_palloc``/``spy_pfree``
 (subtractive) methods are no longer public; use ``palloc()`` and ``pfree(port)``
 instead. The server itself reserves and releases its range in the persistent
-log at setup and stop (no-ops in automatic mode). Do not call the old
+log; a range with outstanding manual loans remains registered after `stop()`
+until the last loan is returned (automatic mode is a no-op). Do not call the old
 ``alloc_port``/``free_port`` or ``hand_alloc_port``/``hand_free_port`` helpers.
+
+On the server, a manual borrow also skips candidates that are privileged or
+occupied on the local address and trial-binds a candidate before recording it.
+The loan condition is released during the probe, and stop, the current
+privilege floor and the number's availability are checked again before
+accounting. If every nonprivileged candidate is lent or occupied, the call
+waits in the same range. If the running range has no unprivileged data
+candidate left, new and waiting borrows raise ``PermissionError`` without
+stopping the server, dropping existing loans or closing control connections;
+a later borrow rechecks the floor, so restoring it needs no restart or
+reconnect. Bare ``palloc()`` returns only the number; the probe is not a
+reservation, and the caller still binds it and returns it.
 
 The `pfree` method allows you to free a port. Like the
 `palloc` method, you don't need to worry about the
-port allocation mode when using this method.
+port allocation mode when using this method. In manual
+mode a valid return removes one loan and adjusts only the
+cursor for its direction. Returning the main port, ``0``,
+an out-of-range number, an unborrowed number or a number
+already returned is ignored. Return each concrete loan once;
+after the number is lent again, a second ``pfree`` with the
+old number would release the new loan. After `stop()` a valid return still
+releases an outstanding loan, and the last valid return releases the retained
+range registration. If removing that registration fails, the return remains
+effective and the error propagates; a later `stop()` retries the removal without
+another `pfree`.
 
 And there are the main functions for you to call, 
 and for more information about the port allocation 
@@ -1203,6 +1375,7 @@ are as follows:
     - `call_extension_functions`
     - `_execute_custom_handler`
     - `submit_task`
+    - `create_bound_socket`
     - `create_temporary_server`
     - `create_temporary_client`
 

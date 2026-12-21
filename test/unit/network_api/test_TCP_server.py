@@ -65,6 +65,58 @@ def wait_until(predicate, timeout=5.0, interval=0.05):
         time.sleep(interval)
     return False
 
+
+def _free_port_block(count):
+    for _ in range(128):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            low = probe.getsockname()[1]
+        if low < 1024 or low + count - 1 > 65535:
+            continue
+        sockets = []
+        try:
+            for port in range(low, low + count):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sockets.append(sock)
+                sock.bind(("127.0.0.1", port))
+        except OSError:
+            for sock in sockets:
+                sock.close()
+            continue
+        for sock in sockets:
+            sock.close()
+        return low
+    raise RuntimeError(f"could not find {count} consecutive free loopback ports")
+
+
+def _free_manual_range(step, count):
+    radius = step * count
+    return _free_port_block(2 * radius + 2) + radius
+
+
+def _run_manual_task_with_deadline(server, operation, timeout=10.0):
+    outcome = {}
+
+    def run():
+        try:
+            outcome["result"] = operation()
+        except BaseException as exc:
+            outcome["exception"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        server.stop()
+        thread.join(5.0)
+        if thread.is_alive():
+            raise AssertionError("manual-port worker did not stop after server.stop()")
+        raise AssertionError("manual-port operation exceeded its deadline")
+    if "exception" in outcome:
+        raise outcome["exception"]
+    return outcome.get("result")
+
+
 MANUAL_PORT = 64111
 
 
@@ -136,6 +188,331 @@ def test_palloc_returns_without_waiting_when_a_port_is_free(monkeypatch, manual_
         port = server.palloc()
         assert port == server.port + 1 + server.port_add_step
         assert sleeps == []
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=0, port_range_num=2),
+            id="zero-step",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=-1, port_range_num=2),
+            id="negative-step",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=0, port_add_step=1, port_range_num=2),
+            id="zero-clients",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=3, port_add_step=1, port_range_num=2),
+            id="clients-past-steps",
+        ),
+        pytest.param(
+            dict(port=MANUAL_PORT, max_clients=1, port_add_step=1, port_range_num=0),
+            id="zero-steps",
+        ),
+        pytest.param(
+            dict(port=2, max_clients=1, port_add_step=1, port_range_num=2),
+            id="range-starts-at-zero",
+        ),
+        pytest.param(
+            dict(port=65533, max_clients=1, port_add_step=1, port_range_num=2),
+            id="range-ends-at-65536",
+        ),
+    ],
+)
+def test_manual_port_configuration_rejects_invalid_values(
+    manual_registry, is_asynic_clients_io, overrides
+):
+    """Reject values outside the manual assignment contract before recording a range."""
+    with pytest.raises(ValueError):
+        TCP_Server_Base(
+            host="127.0.0.1",
+            is_extend_command=True,
+            is_print_log=False,
+            is_asynic_clients_io=is_asynic_clients_io,
+            is_hand_alloc_port=True,
+            **overrides,
+        )
+    assert not manual_registry.exists()
+    assert not manual_registry.with_name("server_port_lock.lock").exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+def test_manual_port_configuration_rejects_avoidance_overflow(
+    manual_registry, is_asynic_clients_io
+):
+    """Reject the moved range when avoiding a live registration passes port 65535."""
+    first = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65530,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=2,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        before = manual_registry.read_text(encoding="utf-8")
+        with pytest.raises(ValueError):
+            TCP_Server_Base(
+                host="127.0.0.1",
+                port=65530,
+                max_clients=1,
+                port_add_step=1,
+                port_range_num=2,
+                is_extend_command=True,
+                is_print_log=False,
+                is_asynic_clients_io=is_asynic_clients_io,
+                is_hand_alloc_port=True,
+            )
+        assert manual_registry.read_text(encoding="utf-8") == before
+        assert not manual_registry.with_name("server_port_lock.lock").exists()
+    finally:
+        first.stop()
+    assert not manual_registry.exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+def test_manual_port_configuration_accepts_endpoint_ranges(
+    manual_registry, is_asynic_clients_io
+):
+    """Allow a complete range whose lower or upper endpoint is exactly at a boundary."""
+    lower = TCP_Server_Base(
+        host="127.0.0.1",
+        port=1001,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=1000,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        assert lower.min_port == 1  # noqa: PLR2004
+        assert lower.max_port == 2002  # noqa: PLR2004
+        assert manual_registry.exists()
+    finally:
+        lower.stop()
+    assert not manual_registry.exists()
+
+    upper = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65532,
+        max_clients=1,
+        port_add_step=1,
+        port_range_num=2,
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        is_hand_alloc_port=True,
+    )
+    try:
+        assert upper.min_port == 65530  # noqa: PLR2004
+        assert upper.max_port == 65535  # noqa: PLR2004
+        assert manual_registry.exists()
+    finally:
+        upper.stop()
+    assert not manual_registry.exists()
+
+
+@pytest.mark.parametrize("is_asynic_clients_io", [False, True])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(dict(port=65530, port_add_step=1, port_range_num=100), id="large-range"),
+        pytest.param(dict(port=MANUAL_PORT, port_add_step=0, port_range_num=100), id="zero-step"),
+        pytest.param(
+            dict(port=MANUAL_PORT, port_add_step=-1, port_range_num=100), id="negative-step"
+        ),
+        pytest.param(dict(port=MANUAL_PORT, max_clients=0, port_range_num=100), id="zero-clients"),
+        pytest.param(dict(port=MANUAL_PORT, port_range_num=0), id="zero-steps"),
+    ],
+)
+def test_automatic_port_mode_skips_manual_validation(
+    manual_registry, is_asynic_clients_io, overrides
+):
+    """Leave automatic mode outside the manual range-validation contract."""
+    server = TCP_Server_Base(
+        host="127.0.0.1",
+        is_extend_command=True,
+        is_print_log=False,
+        is_asynic_clients_io=is_asynic_clients_io,
+        **overrides,
+    )
+    try:
+        assert server.is_hand_alloc_port is False
+        assert not manual_registry.exists()
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def manual_port_server(manual_registry):
+    servers = []
+
+    def make(port, *, port_add_step=1, port_range_num=3):
+        server = TCP_Server_Base(
+            host="127.0.0.1",
+            port=port,
+            max_clients=1,
+            port_add_step=port_add_step,
+            port_range_num=port_range_num,
+            is_extend_command=True,
+            is_print_log=False,
+            is_hand_alloc_port=True,
+        )
+        servers.append(server)
+        return server
+
+    yield make
+    for server in reversed(servers):
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    ("step", "count", "offsets"),
+    [
+        pytest.param(
+            1,
+            3,
+            (2, 3, 4, 1, -1, -2, -3),
+            id="step-1",
+        ),
+        pytest.param(2, 2, (3, 5, 1, -2, -4), id="step-2"),
+    ],
+)
+def test_manual_port_allocations_cover_every_candidate_once(
+    manual_port_server, step, count, offsets
+):
+    """Exhaust both directions and compare each loan with an independent set."""
+    base = _free_manual_range(step, count)
+    server = manual_port_server(base, port_add_step=step, port_range_num=count)
+    assert server.port == base
+    expected = [base + offset for offset in offsets]
+
+    def borrow_every_candidate():
+        held = {server.port}
+        for port in expected:
+            borrowed = server.palloc()
+            assert borrowed == port
+            assert borrowed not in held
+            held.add(borrowed)
+            assert len(server.all_allocated_ports_list) == len(held)
+            assert set(server.all_allocated_ports_list) == held
+
+    _run_manual_task_with_deadline(server, borrow_every_candidate)
+    for port in reversed(expected):
+        server.pfree(port)
+    assert server.all_allocated_ports_list == [server.port]
+
+
+@pytest.mark.parametrize(
+    "offset",
+    [
+        pytest.param(2, id="first"),
+        pytest.param(3, id="upward-middle"),
+        pytest.param(4, id="upper-boundary"),
+        pytest.param(1, id="upward-rescan"),
+        pytest.param(-2, id="downward-middle"),
+        pytest.param(-3, id="lower-boundary"),
+    ],
+)
+def test_manual_port_returned_candidate_can_be_borrowed_again(
+    manual_port_server, offset
+):
+    """Each returned kind of candidate is obtainable again without duplication."""
+    base = _free_manual_range(1, 3)
+    server = manual_port_server(base)
+    assert server.port == base
+    held = _run_manual_task_with_deadline(
+        server, lambda: [server.palloc() for _ in range(7)]
+    )
+    returned = base + offset
+    assert returned in held
+    server.pfree(returned)
+    assert returned not in server.all_allocated_ports_list
+    assert server.palloc() == returned
+    assert server.all_allocated_ports_list.count(returned) == 1
+
+
+def test_manual_port_early_return_does_not_reissue_a_live_loan(manual_port_server):
+    """Returning 35511 must not hand out the still-lent 35512."""
+    server = manual_port_server(35509)
+    first = server.palloc()
+    second = server.palloc()
+    assert (first, second) == (35511, 35512)  # noqa: PLR2004
+    server.pfree(first)
+    replacement = server.palloc()
+    assert replacement != second
+    assert server.all_allocated_ports_list.count(second) == 1
+    server.pfree(second)
+    assert second not in server.all_allocated_ports_list
+    assert replacement in server.all_allocated_ports_list
+
+
+def test_manual_port_invalid_returns_leave_state_unchanged(
+    manual_port_server, manual_registry
+):
+    """Ignore main, zero, unborrowed, out-of-range and already-returned ports."""
+    server = manual_port_server(35509)
+    first = server.palloc()
+    server.palloc()
+    server.pfree(first)
+    record = manual_registry.read_bytes()
+    state = (
+        list(server.all_allocated_ports_list),
+        server.add_latest_port,
+        server.minus_latest_port,
+    )
+    for port in (35509, 0, 1, 35599, 35510, first):
+        server.pfree(port)
+        assert list(server.all_allocated_ports_list) == state[0]
+        assert (server.add_latest_port, server.minus_latest_port) == state[1:]
+        assert manual_registry.read_bytes() == record
+
+
+def test_manual_port_return_updates_only_its_direction(manual_port_server):
+    """An upward return leaves the downward cursor alone, and vice versa."""
+    server = manual_port_server(35509, port_add_step=1, port_range_num=1)
+    upward = server.palloc()
+    assert upward == 35511  # noqa: PLR2004
+    assert (server.add_latest_port, server.minus_latest_port) == (35511, 35509)
+    server.pfree(upward)
+    assert (server.add_latest_port, server.minus_latest_port) == (35510, 35509)
+
+    assert server.palloc() == 35511  # noqa: PLR2004
+    assert server.palloc() == 35510  # noqa: PLR2004
+    downward = server.palloc()
+    assert downward == 35508  # noqa: PLR2004
+    upward_cursor = server.add_latest_port
+    server.pfree(downward)
+    assert server.add_latest_port == upward_cursor
+    assert server.minus_latest_port == server.port
+
+
+def test_automatic_port_mode_pfree_is_noop(manual_registry):
+    """Automatic mode allocates 0 and ignores every release."""
+    server = TCP_Server_Base(
+        host="127.0.0.1",
+        port=65530,
+        is_extend_command=True,
+        is_print_log=False,
+    )
+    try:
+        before = list(server.all_allocated_ports_list)
+        assert server.palloc() == 0
+        server.pfree(server.port)
+        server.pfree(0)
+        assert server.all_allocated_ports_list == before
     finally:
         server.stop()
 

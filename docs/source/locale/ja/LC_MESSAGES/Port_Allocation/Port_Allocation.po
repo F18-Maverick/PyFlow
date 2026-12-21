@@ -189,17 +189,22 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "2 つの独立した割り当て「方向」が維持されます。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**加算割り当て** – カーソルは ``port+1`` から始まり、ポートを渡す*前に* ``port_add_step`` "
+"だけ進むため、最初に実際に返される加算ポートは ``port + 1 + port_add_step``（デフォルトのステップでは "
+"``port+2``）です。前方ステップとフォールバックスキャンは、共有貸出テーブルにすでにあるポートをスキップします。カーソルが "
+"``max_port`` を超える場合、フォールバックスキャンは ``port+1`` から ``max_port`` まで "
+"``port_add_step`` ずつ上方向に走査し（``max_port`` を含む）、最初の空き候補を返します。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -258,34 +263,43 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "追加的な割り当ては次のように機能します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
 msgstr ""
-"次の追加ステップが最大許容値を超える場合、アロケータは残りのすべてのポートを追加方向にスキャンします (``port+1`` から開始して "
-"``port_add_step`` ずつ、``max_port`` まで) "
-"までスキャンします。グローバル割り当てリストにまだ存在しない最初のポートが返されます。何も見つからない場合、追加の割り当ては失敗します。"
+"次の加算ステップが最大許容値を超える場合、アロケーターは加算方向の残りのすべてのポート（``port+1`` から ``port_add_step`` "
+"ずつ、``max_port`` "
+"までを含む）を走査します。共有貸出テーブルになく、ローカル特権下限を下回らない最初のポートを試しバインドの候補にします。見つからない場合、加算選択は失敗します。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
 msgstr ""
-"それ以外の場合、追加ポインタは ``port_add_step`` "
-"によって進められ、新しいポートがグローバル割り当てリストに追加され、そのポートが返されます。"
+"そうでなければ、加算ポインターを ``port_add_step`` "
+"だけ進めます。新しい候補が共有貸出テーブルにすでにあるか、ローカル特権下限を下回る場合は、それをスキップして上記の全範囲スキャンを実行します。そうでなければ試しバインドの候補になります。貸出テーブルに追加されるのは、下記の試しバインドと再確認が成功した後だけです。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "減算割り当ては対称的に機能し、「port」から「min_port」まで（ただし、「min_port」は含まない）下方向にスキャンします。"
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
+msgstr ""
+"減算割り当ては対称的に動作し、``port - port_add_step`` から ``min_port`` "
+"まで（含む）下向きに走査します。貸出済みポートとローカル特権下限を下回るポートをスキップします。メインの ``port`` "
+"は予約されており候補ではありません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -297,28 +311,40 @@ msgstr "手動モードでの pfree() の動作"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "``pfree(port)`` 経由でポートが解放される場合:"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "ポートは、グローバル割り当てリスト (存在する場合) から削除されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "加算ポインタは ``port_add_step`` によって **デクリメント**されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "減算ポインタは ``port_add_step`` によって **インクリメント**されます。"
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "これらのポインタ調整は、最初にポートが割り当てられた方向に関係なく発生します。これにより、解放されたポートを将来の割り当てで再利用できるようになります。"
+"The number is removed from the shared loan table."
+msgstr ""
+"その番号は共有貸出テーブルから削除されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"貸し出した方向のカーソルだけが調整され、もう一方の方向のカーソルは動きません。返却された番号は同じ方向で再び貸し出せます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"待機中の呼び出し元に通知されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"メインの待受ポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みでまだ再貸出されていない番号を返却しても無視されます。貸出テーブル、両方のカーソル、登録は変わりません。返却された番号は再び貸し出せるため、その後に古い番号で "
+"``pfree`` を呼ぶと新しい貸出を解放する可能性があり、これは呼び出し元の誤用です。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -417,15 +443,25 @@ msgid ""
 "instance ID is the previous ID + 1."
 msgstr "ログ ファイルが存在する場合は、以前のインスタンスのリストが読み取られます。次のインスタンス ID は、前の ID + 1 になります。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:240
-#: d960399ac2d34c23b9c9c5a43f44e1e3
+#: ../../source/Port_Allocation/Port_Allocation.rst:269
+#: 973e92e3161c47c99b8ca59a5e95a6b6
 msgid ""
-"If the user‑supplied port falls into a band one full range around the "
-"last recorded instance — that is, between ``last.min_port - port_add_step"
-" * port_range_num - 1`` and ``last.max_port + port_add_step * "
-"port_range_num + 1`` — it is moved to the fixed value ``last.max_port + "
-"port_add_step * port_range_num + 1`` to prevent overlap."
+"On the server, every live registration is checked, not just the last row. If "
+"the user‑supplied port falls into a band one full range around a live "
+"registration — from ``entry.min_port - port_add_step * port_range_num - 1`` "
+"(inclusive) up to ``entry.max_port + port_add_step * port_range_num + 1`` "
+"(exclusive) — it is moved above that band to the fixed value "
+"``entry.max_port + port_add_step * port_range_num + 1``. This also avoids "
+"ranges that touch only at an endpoint. The final ``self.port`` is used for "
+"the new record, the reserved-port list and both allocation cursors; the "
+"originally supplied port is not retained."
 msgstr ""
+"サーバーでは、最後の行だけでなく、すべての有効な登録が検査されます。ユーザーが指定したポートが、有効な登録の周囲 1 範囲分の帯 — "
+"``entry.min_port - port_add_step * port_range_num - 1``（含む）から "
+"``entry.max_port + port_add_step * port_range_num + 1``（含まない）まで — "
+"に入る場合、その帯の上へ固定値 ``entry.max_port + port_add_step * port_range_num + 1`` "
+"に移動されます。これにより、端点だけで接する範囲も回避されます。最終的な ``self.port`` "
+"は新しい記録、予約ポートのリスト、両方の割り当てカーソルに使用され、元の指定ポートは保持されません。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:247
 #: 706c902c60294d9cae3c7930ab6d6f0d
@@ -521,26 +557,34 @@ msgstr "パブリック API 定義"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### サーバー側のポート割り当て API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
-msgstr "使用可能なポート番号を返します。自動モードでは、「0」を返します。手動モードでは、構成された範囲から具体的なポートが返され、ポートが使用可能になるまで無期限に再試行されます。"
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
+msgstr ""
+"``palloc()`` は利用可能なポート番号を返します。自動モードでは ``0`` "
+"を返します。手動モードでは設定された範囲から具体的なポートを返し、メイン待受ポートやこのサーバーがすでに貸し出したポートは決して返しません。すべての候補が貸し出されている間は有効な返却を待ち、0.1 "
+"秒後に再確認します。借出の固定タイムアウトはありません。"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
 msgstr ""
-"以前に ``palloc()`` "
-"によって取得されたポートを解放します。自動モードでは何も起こりません。手動モードでは、内部割り当てリストからポートを削除し、割り当てポインタを調整します。"
+"``pfree(port)`` は以前 ``palloc()`` "
+"で取得したポートを解放します。自動モードでは何も行いません。手動モードでは、有効な返却が 1 "
+"件の貸出を削除し、その方向のカーソルだけを調整します。メインポート、``0``、範囲外の番号、貸し出されていない番号、または返却済みの番号を返却しても無視されます。同じサーバーで実際の貸出ごとに "
+"1 回返却してください。番号が再び貸し出された後に古い番号で ``pfree`` を呼ぶと、新しい貸出を解放してしまいます。"
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -670,6 +714,449 @@ msgid ""
 msgstr ""
 "これらのポート割り当て API "
 "を使用したファイル転送メカニズムの詳細については、:doc:`../File_Transfer/File_Transfer` を参照してください。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:90
+#: 28554b23ad0842f8a7d2fc4496f73646
+msgid ""
+"For a manual server, ``max_clients`` must satisfy ``0 < max_clients <= "
+"port_range_num`` and ``port_add_step`` must be positive. The complete "
+"interval from ``min_port`` to ``max_port`` must stay within ``1..65535``; "
+"both endpoints are allowed. The server checks the configured range and again "
+"the range it will record after moving its base to avoid a recorded range. An "
+"invalid configuration raises ``ValueError`` during initialisation: the range "
+"is not truncated, the server does not fall back to automatic mode, and it "
+"does not write a new registration or leave its lock file behind. Existing "
+"valid registrations are not rewritten. Automatic mode is not subject to "
+"these checks."
+msgstr ""
+"手動サーバーでは、``max_clients`` は ``0 < max_clients <= port_range_num`` "
+"を満たし、``port_add_step`` は正である必要があります。``min_port`` から ``max_port`` までの完全な区間は "
+"``1..65535`` "
+"内に収まる必要があり、両端点も使用できます。サーバーは設定された範囲を検査し、記録済みの範囲を避けるために基準を移動した後、記録しようとする範囲を再度検査します。無効な設定は初期化時に "
+"``ValueError`` "
+"を発生させます。範囲は切り詰められず、自動モードにフォールバックせず、新しい登録の書き込みやロックファイルの残留も行いません。既存の有効な登録は書き換えられません。自動モードはこれらのチェックの対象外です。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**減算割り当て** – ``port`` から始まり、毎回 ``port_add_step`` ずつ下方向に移動します（最初に返されるポート: "
+"``port - port_add_step``）。フォールバックスキャンは ``port - port_add_step`` "
+"から始まり、``min_port`` まで下方向に走査し（含む）、貸出済みポートをスキップします。メインの ``port`` "
+"自体は決して貸し出されません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"サーバーでは、両方向が 1 つの貸出テーブルと 1 "
+"つのコンディションを共有します。ある方向の割り当てと、他の方向の返却または割り当ては同じ貸出情報を参照し、有効な返却は待機中の呼び出し元を起きます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
+msgstr ""
+"``palloc()`` "
+"が手動モードで呼び出されると、まず加算割り当てを試します。加算割り当てが候補を選ぶと、サーバーは貸し出す前にその候補を試しバインドします。そうでなければ減算割り当てを試します。どちらの方向も貸し出せる候補がない場合（すべての非特権候補が貸出中または一時的に使用中）、サーバーはインスタンスの条件で待機し、0.1 "
+"秒後に再試行します。有効な返却は待機中の呼び出し元を起こします。待機のコストを払うのは候補を使い切った回だけです。成功した ``palloc()`` "
+"はすぐに返ります。登録済み範囲を持つクライアントでは、ポートの返却が待機中の呼び出し元を起こします。外部の保持者はクライアントに通知しないため、クライアントも "
+"0.1 秒後に再確認します。これは再試行間隔であり、借用のタイムアウトではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"クライアントは、ローカルベースに対する同じ開始カーソル、候補順序、ステップサイズ、および境界を含むフォールバックスキャンを使用します。すでに貸し出されたポートとローカルアドレス上で特権ポートであるポートをスキップし、候補を貸し出す前に "
+"``client_host`` で ``bind()`` "
+"を試します。プローブは閉じられますが、呼び出し元のソケット用にポートを予約するものではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 08544247a2ea4c448c551d31d88096dc
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges and to the local "
+"unprivileged floor before registration. A configured privileged main port "
+"may remain when recorded-range avoidance did not move it and its range "
+"already has an unprivileged data candidate. A client prefers the server's "
+"port as its base, but can register its range elsewhere without changing the "
+"remote ``client.port``."
+msgstr ""
+"- ``port`` – 下記の式におけるローカル範囲の基準（例: "
+"65432）。手動サーバーでは、これはコンストラクターで指定された優先基準であり、最終的な ``self.port`` "
+"は登録前に記録済みの範囲の上へ、およびローカルの非特権ポート下限まで移動されることがあります。設定された特権メインポートは、記録済み範囲の回避で移動されず、その範囲に非特権データ候補がすでにある場合にのみ残ります。クライアントはサーバーのポートを優先的な基準として使用しますが、リモートの "
+"``client.port`` を変更せずに範囲を別の場所に登録することもできます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"サーバーを停止すると、その手動範囲は終了します。未返却の貸出がない場合、停止によってその行が削除されます。それ以外の場合、行は最後の未返却貸出が返却されるまで残り、メイン待受ポートの予約は貸出として数えられません。繰り返しの停止によって行が早く削除されたり、別のインスタンスの行が削除されたりすることはありません。クライアント登録はそれを取得した制御ソケットに属します。そのソケットを切断または置き換えると新しい貸出が停止し、**貸出中のポートがない場合に限り**その行が直ちに削除されます。その後、2 "
+"つ目のクライアントが ID を再利用した場合、1 つ目のクライアントに対する遅れた ``close()`` は 2 "
+"つ目のクライアントの行をそのまま残します。エントリが残らなくなると、ログファイルは削除されます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"サーバーが停止すると、待機中およびその後の ``palloc()`` 呼び出しは自動モードと手動モードの両方で ``None`` "
+"を返し、停止したインスタンスは再起動できません。未返却の手動貸出は ``pfree(port)`` "
+"で引き続き返却でき、最後の有効な返却は保持された範囲登録の削除を試みます。削除が I/O "
+"エラーで失敗した場合でも返却自体は有効で、エラーは呼び出し元に伝播し、元の行は残ります。後から ``stop()`` を呼ぶと、別の ``pfree`` "
+"なしで削除を再試行します。``stop()`` "
+"の登録解除が失敗した場合もエラーを伝播し、行を再試行可能なまま残します。再試行が成功しても古いエラーは再送出されません。削除は引き続き元のレコード識別子で照合し、バックグラウンドの再試行ループは開始しません。 "
+"制御接続が 1 本切断されても停止ではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:106
+#: 86446f24345546d38e09ca68e4eea7ca
+msgid ""
+"At manual startup, after recorded-range avoidance and the complete-range "
+"check, automatic migration moves the main port to the local unprivileged "
+"floor while keeping the step size and step count. The resulting range may "
+"include privileged data candidates; ``palloc()`` skips them. A "
+"user-configured privileged main port is kept only when recorded-range "
+"avoidance did not move it and the configured range already has an "
+"unprivileged data candidate; this exception does not apply to automatically "
+"chosen bases. For example, with a floor of 1024, preferred port 800, step 1 "
+"and two range steps, the main port becomes 1024, the range is 1022–1027, and "
+"only 1026, 1027 and 1025 can be borrowed. If no complete compliant range is "
+"free, the constructor waits, releasing the registry lock between checks; it "
+"records no partial range and opens no listener while waiting. The final base "
+"is ``self.port``, not the constructor argument. An invalid configuration or "
+"an ordinary avoidance result outside ``1..65535`` still raises "
+"``ValueError``; waiting for a compliant range is not a configuration error."
+msgstr ""
+"手動起動時、記録済み範囲の回避と完全範囲の検査の後、自動移行はステップサイズとステップ数を保ちながら、メインポートをローカルの非特権ポート下限まで移動します。結果の範囲には特権データ候補が含まれることがあり、``palloc()`` "
+"はそれらをスキップします。ユーザーが設定した特権メインポートは、記録済み範囲の回避で移動されず、設定された範囲に非特権データ候補がすでにある場合にのみ残ります。この例外は自動的に選ばれた基準には適用されません。例えば、下限 "
+"1024、優先ポート 800、ステップ 1、範囲ステップ数 2 では、メインポートは 1024、範囲は 1022–1027 になり、借用できるのは "
+"1026、1027、1025 "
+"だけです。完全で準拠した空き範囲がない場合、コンストラクターは待機し、検査の合間に登録ロックを解放します。待機中は部分的な範囲を記録せず、リスナーも開きません。最終的な基準は "
+"``self.port`` であり、コンストラクター引数ではありません。不正な設定、または通常の回避結果が ``1..65535`` "
+"を外れる場合は引き続き ``ValueError`` を発生させます。準拠範囲を待つことは設定エラーではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:332
+#: 01a48963e72d43958dfd2cab61d4b781
+msgid ""
+"Startup selection for a manual server also applies the privilege-floor rule: "
+"automatic migration chooses a main port at or above the local unprivileged "
+"floor, while a configured privileged main port may remain only when "
+"recorded-range avoidance did not move it and its range already has an "
+"unprivileged data candidate. It waits without the registry lock when no "
+"complete compliant range is free. While waiting it adds no row and does not "
+"rewrite the valid registrations already on disk. The row it eventually "
+"writes uses the final ``self.port`` and range; invalid configuration or an "
+"out-of-range avoidance result still raises ``ValueError`` instead of "
+"waiting."
+msgstr ""
+"手動サーバーの起動選択も特権下限の規則を適用します。自動移行はローカルの非特権ポート下限以上のメインポートを選び、設定された特権メインポートは、記録済み範囲の回避で移動されず、その範囲に非特権データ候補がすでにある場合にのみ残ることがあります。完全で準拠した空き範囲がない場合は登録ロックを解放して待機します。待機中は行を追加せず、ディスク上の有効な登録も書き換えません。最終的に書き込む行は最終的な "
+"``self.port`` と範囲を使用します。不正な設定や範囲外の回避結果は待機ではなく引き続き ``ValueError`` を発生させます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"サーバーは借用条件を解放した状態で、選んだ候補を ``self.host`` "
+"上で試しバインドします。クライアントと同じ排他的なローカルバインド規則を使用し、アドレス再利用は行いません。バインド競合はこの呼び出しでその候補をスキップします。試しバインドの成功後、サーバーは条件を再取得し、借用を記録する前にインスタンスがまだ実行中であること、現在の特権下限、その番号がまだ貸し出されていないことを再確認します。その後、プローブソケットは閉じられます。すべての非特権候補が貸出中または使用中の場合、呼び出しは同じ登録済み範囲で待機します。一時的な使用のためメインポートを移動せず、そのために "
+"``PermissionError`` も発生させません。サーバーの実行中にすべてのデータ候補が特権ポートになった場合、借用は "
+"``PermissionError`` "
+"を発生させます。登録、既存の借用、メインリスナー、既存の接続はそのまま残ります。後続の借用は毎回下限を再確認するため、下限が復元されれば同じインスタンスは再起動や再接続なしで再び借用できます。``palloc()`` "
+"を直接呼び出す場合は番号だけを返し、実際のバインドと借用の返却は呼び出し元の責任のままです。プローブは予約ではありません。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**拡張用のバインド済みソケットを作成する**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"``palloc()`` と別途バインドを分ける代わりに ``server.create_bound_socket()`` を使用してください。返される "
+"IPv4 TCP ソケットはすでに ``server.host`` 上でバインド済みですが、待受も接続もしていません。自動モードではソケットがポート "
+"``0`` をバインドし、OS "
+"がポートを選びます。手動モードで実際のバインド前にポートが奪われた場合、その借用を返却し、同じ登録内で別のポートを試します。セットアップはポート "
+"``0`` に切り替わりません。実際のアドレスは ``getsockname()`` で読み取ります。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"どちらの形式もソケットを閉じ、手動モードでは借用をちょうど 1 回返却します。そのポートに ``pfree()`` "
+"を呼び出したり、ソケットのディスクリプタを複製・転送したり、2 "
+"つ目のソケットを作成する低レベルのファイル転送メソッドにポートを渡したりしないでください。``sock.makefile()`` "
+"で開いたストリームも閉じてください。ストリームはソケットを開いたままにする可能性があります。バインド済みソケットは制御接続の切断後も使用でき、`stop()` "
+"によって閉じられません。保持者が閉じ、ソケットと最後のストリームが閉じたときに手動借用が返却されます。サーバーがすでに停止しているか、セットアップ中に停止した場合、作成は "
+"``RuntimeError`` を発生させます。非競合のバインドエラーはソケットと借用をクリーンアップし、元のエラーを伝播します。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: e9af627de80e4fa1bbea171e21bc5b57
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once. Internal file, "
+"public-key, resume and relay operations also consume only a real manual "
+"loan. If a fixed hook returns a number that is also held as an unrelated "
+"real loan, built-in ``pfree()`` is not called and that unrelated loan "
+"remains. When both ``palloc()`` and ``pfree()`` are overridden, the paired "
+"``pfree()`` hook still receives the original fixed number. A custom "
+"``pfree()`` that calls the base implementation is responsible for not "
+"releasing an unrelated real loan; an explicit caller port remains the "
+"caller's responsibility."
+msgstr ""
+"``palloc()`` を上書きして、サーバー登録から借用せずに固定番号を自分のプールから返す場合、PyFlow "
+"はそれを固定ポートとして扱います。その番号をプールに返す責任は拡張側に残ります。ソケットはその番号を返却しません。停止したサーバーは、このフックが呼ばれる前に "
+"``create_bound_socket()`` を拒否します。フックの戻り値とバインド前の状態は再度検査されます。実際のバインド前に "
+"``stop()`` が勝った場合、現在の候補はクリーンアップされ、作成はバインドせずに ``RuntimeError`` "
+"を発生させます。バインド後に停止した場合も交付には失敗し、ソケットを閉じて実際の借用を 1 回返却します。 "
+"ファイル、公開鍵、再開、リレーなどの内部処理も実際の手動借用のみを消費します。固定フックが、別の実際の借用として保持されている番号を返した場合、組み込みの "
+"``pfree()`` は呼ばれず、その無関係な借用は残ります。``palloc()`` と ``pfree()`` の両方を上書きした場合、ペアの "
+"``pfree()`` フックは元の固定番号を受け取ります。基底実装を呼び出すカスタム ``pfree()`` "
+"は、無関係な実際の借用を解放しない責任があります。呼び出し元が明示的に指定したポートは呼び出し元の責任です。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:466
+#: e0ce36d8ddf6443aa3ff8f31bf82f487
+msgid ""
+"**Temporary listeners and their loans**"
+msgstr ""
+"**一時リスナーとその借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:468
+#: bc24f3b65aee4a928a4a18c50c3c2688
+msgid ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"reserves the listening port that its listener thread owns. Only an omitted "
+"or ``None`` port calls ``palloc()``: manual mode borrows a real loan and "
+"automatic mode binds port ``0``. Explicit ``0`` and nonzero ports never "
+"borrow or return a loan, even when the number is already borrowed by the "
+"caller; that caller remains responsible for its own loan. The returned port "
+"is the actual listening port, including an OS-assigned port and a "
+"replacement obtained by a manual reborrow in the same registration."
+msgstr ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"は、リスナースレッドが所有する待受ポートを確保します。``port`` を省略するか ``None`` を渡した場合のみ ``palloc()`` "
+"を呼びます。手動モードは実際の借用を借り、自動モードはポート ``0`` をバインドします。明示的な ``0`` "
+"と非ゼロポートは、その番号がすでに呼び出し元に貸し出されていても、借用を貸し出したり返却したりしません。呼び出し元はその借用に責任を持ち続けます。返されるポートは実際の待受ポートであり、OS "
+"が割り当てたポートや同じ登録内で手動再借りした置換ポートも含みます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:487
+#: f473fbf587184c758b555c7dcc4e5021
+msgid ""
+"A manually borrowed listener uses the exclusive local-binding rules (it does "
+"not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes "
+"the socket and returns it exactly once on normal or abnormal exit. Socket "
+"creation, bind, listen or thread-start failures close the socket and return "
+"the loan still held. The listener is delivered only after its worker thread "
+"starts and successful delivery is published under the same stop state used "
+"by ``stop()``, before ``create_temporary_server`` returns; the handler is "
+"not called before publication. If ``stop()`` wins before publication, "
+"creation raises ``RuntimeError``, the worker exits, and the socket and real "
+"loan are cleaned up once. If publication wins, the listener remains with its "
+"holder even if ``stop()`` runs before creation returns, and a later "
+"``stop()`` does not close it. Setting ``stop_event`` only requests exit: "
+"join the thread and verify the port can be bound and the loan record before "
+"reusing the number. The holder stops a delivered listener with the event. An "
+"explicit caller loan remains with the caller when the listener exits. A "
+"cancelled borrow raises ``RuntimeError``; a manual permission failure "
+"propagates from ``palloc``."
+msgstr ""
+"手動で借りたリスナーは排他的なローカルバインド規則を使用し（``SO_REUSEADDR`` "
+"を設定しません）、リスナースレッドがソケットを閉じて通常または異常終了時に借用をちょうど 1 "
+"回返却するまで、その借用を所有します。ソケット作成、バインド、待受、スレッド開始の失敗は、ソケットを閉じて残っている借用を返却します。リスナーはワーカースレッドが開始され、成功した交付が "
+"``stop()`` と同じ停止状態の下で ``create_temporary_server`` "
+"の戻り値より前に公開された場合にのみ交付されます。ハンドラーは公開前に呼ばれません。公開前に ``stop()`` が勝った場合、作成は "
+"``RuntimeError`` を発生させ、ワーカーは終了し、ソケットと実際の借用は 1 "
+"回だけクリーンアップされます。公開が勝った場合、リスナーは作成が戻る前に ``stop()`` が実行されても保持者に残り、後続の ``stop()`` "
+"はそれを閉じません。``stop_event`` "
+"の設定は終了を要求するだけです。スレッドが終了し、ポートを再バインドでき、借用レコードが更新されたことを確認してから番号を再利用してください。保持者は交付済みのリスナーをイベントで停止します。明示的な呼び出し元の借用は、リスナー終了後も呼び出し元に残ります。キャンセルされた借用は "
+"``RuntimeError`` を発生させます。手動の権限失敗は ``palloc`` から伝播します。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:488
+#: 5fb03b4dfb134f908de6a635910d51ef
+msgid ""
+"**Temporary outbound connections and their loans**"
+msgstr ""
+"**一時的なアウトバウンド接続とその借用**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:490
+#: 7e97185533344e6aa79c3765e74a0887
+msgid ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)`` follows the instance policy only when ``bind_port`` is "
+"omitted or ``None``. Manual mode calls ``palloc()`` and may wait for a "
+"usable range port; the actual bind uses the exclusive rule and reborrows in "
+"the same registration if it loses a race. Automatic mode calls ``palloc()``, "
+"receives port ``0`` and lets the OS choose the port without a manual loan. "
+"Explicit ``0`` always asks the OS, even in manual mode, and is the migration "
+"path for the old default outbound behavior. Explicit nonzero ports bind "
+"exactly that number, do not call ``palloc()`` and never reborrow, even when "
+"the number is already borrowed by the caller; the caller remains responsible "
+"for that loan."
+msgstr ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)`` は、``bind_port`` を省略するか ``None`` "
+"を渡した場合にのみ、インスタンスの割り当てポリシーに従います。手動モードは ``palloc()`` "
+"を呼び、利用可能な範囲ポートを待つことがあります。実際のバインドは排他規則を使用し、競合に負けた場合は同じ登録内で再借用します。自動モードは "
+"``palloc()`` を呼び、ポート ``0`` を受け取り、手動借用なしで OS にポートを選ばせます。明示的な ``0`` は手動モードでも常に "
+"OS "
+"に選ばせ、旧来のデフォルトのアウトバウンド動作を維持するための移行経路です。明示的な非ゼロポートはその番号に正確にバインドし、``palloc()`` "
+"を呼ばず、その番号がすでに呼び出し元に貸し出されていても再借用しません。呼び出し元はその借用に責任を持ち続けます。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:517
+#: aaefa64d2a784136a3105445ba5cd1df
+msgid ""
+"A successful manual borrow belongs to the returned socket and is returned "
+"exactly once when the socket and its last ``makefile()`` stream close. EOF, "
+"a receiver error, explicit close and ``stop_event`` close the socket; an "
+"open stream can defer the return. Socket-creation, bind, connect and "
+"receiver-thread-start failures close the socket and return the loan still "
+"held. The receiver is delivered only after its worker thread starts and "
+"successful delivery is published under the same stop state used by "
+"``stop()``, before ``create_temporary_client`` returns; ``on_data`` is not "
+"called before publication. If ``stop()`` wins before publication, creation "
+"raises ``RuntimeError``, the receiver exits, and the socket and real loan "
+"are cleaned up once. If publication wins, the socket remains usable through "
+"a later ``stop()`` even if ``stop()`` runs before creation returns, and its "
+"holder controls further reads, writes and the final close. The receiver "
+"thread closes the socket on every exit, and ``stop_event`` only requests "
+"exit, so join the thread and check the loan record before reusing the "
+"number. The actual source port is the socket's ``getsockname()`` port. A "
+"manual socket rejects ``dup()``, ``detach()`` and, where available, "
+"``share()``."
+msgstr ""
+"成功した手動借用は返されたソケットに属し、ソケットとその最後の ``makefile()`` ストリームが閉じたときにちょうど 1 "
+"回返却されます。EOF、受信エラー、明示的なクローズ、``stop_event`` "
+"はソケットを閉じます。開いているストリームは返却を遅らせることがあります。ソケット作成、バインド、接続、受信スレッド開始の失敗はソケットを閉じ、残っている借用を返却します。受信側はワーカースレッドが開始され、成功した交付が "
+"``stop()`` と同じ停止状態の下で ``create_temporary_client`` "
+"の戻り値より前に公開された場合にのみ交付されます。``on_data`` は公開前に呼ばれません。公開前に ``stop()`` が勝った場合、作成は "
+"``RuntimeError`` を発生させ、受信側は終了し、ソケットと実際の借用は 1 回だけクリーンアップされます。公開が勝った場合、作成が戻る前に "
+"``stop()`` が実行されてもソケットは後続の ``stop()`` "
+"を通じて使用可能なままで、保持者がその後の読み取り、書き込み、最終的なクローズを制御します。受信スレッドはすべての終了経路でソケットを閉じます。``stop_event`` "
+"は終了を要求するだけなので、スレッドの終了を待ち、番号を再利用する前に借用レコードを確認してください。実際の送信元ポートはソケットの "
+"``getsockname()`` ポートです。手動ソケットは ``dup()``、``detach()``、および利用可能な場合は "
+"``share()`` を拒否します。"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**ファイルと公開鍵の送信は操作の借用を使用する**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"サーバー組み込みのファイル、フォルダー、複数ファイル、公開鍵、再開の送信は、同じインスタンスポリシーで送信元ポートを借用します。実際の手動借用は排他規則で転送ソケットをバインドします。実際のバインドが競合に負けた場合、その借用を返却し、OS "
+"が割り当てたポートではなく同じ登録内の別ポートを使用します。転送は実際の送信元ポートで行われ、送信操作の終了時に現在の借用が返却されます。自動モードおよびカスタム "
+"``palloc()`` フックが返す固定番号は、従来の直接バインド動作を維持します。実際の手動借用ではない固定の非ゼロ送信元ポートは、低レベル "
+"``file_transfer_mode`` に渡されたものを含め、ローカルのバインドまたは接続競合時に OS "
+"割り当てポートへの従来のフォールバックを維持します。受信およびリレーのリスナーは、別個のバインドおよび告知ポート規則を維持します。"
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "

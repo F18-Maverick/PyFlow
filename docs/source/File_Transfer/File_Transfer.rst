@@ -118,6 +118,19 @@ fields and trailing FID; public-key requests use ``/crypto_pub_key <fid>``.
 The listener replies with exactly four tokens:
 ``/server_file_transfer_port <port> <fid> <stamp>``.
 
+The Server's native relay-upload listener uses the forwarding relay's real
+manual loan when one is available. The listener binds with the loan's exclusive
+rule and, if the actual bind loses a race, returns that loan and reborrows in
+the same registration instead of using port ``0``; the four-token reply
+advertises the actual listening port. Automatic mode and fixed numbers returned
+by a custom or replacement ``palloc`` hook keep the previous fallback. For a
+fixed number that is not a real manual loan, internal cleanup notifies an
+overridden ``pfree`` hook with the original number but does not call the
+built-in ledger, so an unrelated real loan with that number is preserved; a
+custom ``pfree`` that calls the base implementation is responsible for avoiding
+such a release. The downstream target connections, the forwarded target/FID
+mapping and the forwarding protocol are unchanged.
+
 Dispatch matches the actual control socket and FID, not an address alone. Each
 relay target has an independent registration. The relay source allocates its
 upstream FID and sends ``/forward_item <kind> fid=<upstream_fid> [resume=<offset>]
@@ -268,23 +281,33 @@ The server then:
    ``file_transfer_server_recv_server_start(client_id,
    client_socket, command,
    new_save_path=None, file_name=None)``.
-2. Allocates a transfer port with ``palloc()``.
+2. Obtains a transfer-port candidate through the configured allocation
+   policy. Automatic mode uses ``palloc()`` returning ``0`` and lets the OS
+   choose. A real manual borrow supplies the operation's loan.
 3. Calls ``file_transfer_mode_recv(host, port,
    client_socket, client_id,
    new_save_path, file_name, command)``.
-4. This low-level receive function sets up a listening
-   socket on the allocated
-   port, sends the port number back to the client (as
-   ``/server_file_transfer_port <port> <fid> <stamp>``),
-   accepts the client's
+4. This low-level receive function binds and listens on the actual port. In
+   manual mode it binds with the loan's exclusive rule; an actual bind
+   conflict returns that loan and reborrows in the same registration instead
+   of using port ``0``. It sends the actual listener port back to the client
+   (as ``/server_file_transfer_port <port> <fid> <stamp>``), accepts the client's
    connection, and performs the protocol steps
    described in
    :ref:`file-transfer-protocol`. The received file is saved under
    ``received_files/`` (or a subdirectory if a folder
    transfer was requested).
-5. After the transfer completes (or fails), the port is
-   released with
-   ``pfree()``.
+5. When listening ends, the listener socket closes and returns the current
+   loan; the accepted data socket and its body thread do not own that loan.
+   Request validation, port announcement, accept and body-thread handoff failures
+   close the listener and return the loan, and a failed body-thread handoff also
+   releases the receive record. Automatic mode and fixed numbers keep the
+   previous listener fallback, including binding port ``0`` and advertising the
+   port from ``getsockname()``. On an unexpected low-level listener setup error,
+   ``file_transfer_mode_recv`` closes its socket and propagates the original
+   exception to a direct caller; the built-in receive entry catches it at its
+   boundary after that cleanup and still returns the loan. Explicit cancellation
+   and invalid-request exits remain returns.
 
 .. _server-initiated-flow:
 
@@ -668,6 +691,42 @@ Two modes are available:
   :doc:`../Port_Allocation/Port_Allocation` for the range record and the
   retry behaviour.
 
+On the Server, `stop()` is terminal for port allocation. Waiting and later
+``palloc()`` calls return ``None`` in both modes, and file, public-key and relay
+work waiting for a local port cancels without binding or connecting; ``0`` still
+means an OS-assigned port while the instance is running. A send retry that has
+already started may finish its current in-flight bind or connect, but once stop
+wins no later retry binds, connects or reborrows; the current operation closes
+its socket and returns its real loan once. A live Server keeps its existing
+retry, same-registration reborrow and fixed-port fallback behavior. A manual
+range with outstanding loans stays registered until the last loan is returned.
+A single control-connection disconnect does not stop the Server.
+
+On the Server, a manual borrow trial-binds its candidate on the server
+address without holding the loan lock and skips privileged or temporarily
+occupied candidates. If all nonprivileged candidates are lent or occupied,
+file, public-key and relay work waits in the same registered range; if the
+running range has no unprivileged data candidate, the affected borrow raises
+``PermissionError`` and only that operation fails. The registration, existing
+loans, main listener and existing connections stay, and later borrows recheck
+the floor, so restoring it lets the same Server continue without restart or
+reconnect. A probe does not reserve the number for the caller's actual bind;
+bare ``palloc()`` callers still bind it themselves and return the loan.
+
+For built-in Server file, folder, multiple-file, public-key and resume sends, a
+real manual borrow supplies the source port, an actual bind conflict returns
+that loan and reborrows in the same registration, and the transfer uses the
+actual source port rather than falling back to port ``0``. Automatic mode and
+fixed numbers returned by a custom ``palloc()`` hook keep their previous
+direct-bind behavior. A fixed nonzero source port that is not a real manual
+loan, including one passed to low-level ``file_transfer_mode``, retains the
+original fallback to an OS-assigned source port on a local bind or connect
+conflict. When such an operation exits, only its real manual loan is returned.
+A fixed number from a custom hook is not passed to the built-in ``pfree``; a
+paired custom ``pfree`` hook still receives the original number, and a custom
+hook that calls the base implementation is responsible for not releasing an
+unrelated real loan.
+
 *Note: For more details about port allocation, please
 visit the Port Allocation API
 sections in :doc:`TCP_Server_APIs` and
@@ -967,6 +1026,11 @@ The temporary connections of a transfer are resumed after a disconnect:
   and total size, then writes its retained full path, including nested folder
   items. A size mismatch preserves the partial file. No new-ID/path alias or old
   resume command is used.
+
+The relay-upload listener reopened for a replay follows the same manual-loan,
+same-registration reborrow and actual-port announcement rules as a first
+forward. Replay keeps the upstream and child FIDs, the route's completed set
+and the downstream protocol unchanged.
 
 On the server, each upstream fid has one authoritative route containing its
 original sender, full accepted ``receiver -> downstream fid`` mapping, and

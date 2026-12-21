@@ -189,17 +189,22 @@ msgstr ""
 msgid "Two independent allocation “directions” are maintained:"
 msgstr "두 가지 독립적인 할당 \"방향\"이 유지됩니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:96
-#: e367c4432a7344a8874bddb1dff42918
+#: ../../source/Port_Allocation/Port_Allocation.rst:103
+#: 389ce57093984424955b38e4a2ee7e8b
 msgid ""
-"**Additive allocation** – the cursor starts at ``port+1`` and is advanced"
-" by ``port_add_step`` *before* the port is handed out, so the first "
-"additive port actually returned is ``port + 1 + port_add_step`` "
-"(``port+2`` with the default step). When the cursor would pass "
-"``max_port``, a fallback scan walks ``port+1`` upward by "
-"``port_add_step`` (up to but not including ``max_port``) and returns the "
-"first port that is not in the global allocated list."
+"**Additive allocation** – the cursor starts at ``port+1`` and is advanced by "
+"``port_add_step`` *before* the port is handed out, so the first additive "
+"port actually returned is ``port + 1 + port_add_step`` (``port+2`` with the "
+"default step). Forward steps and the fallback scan skip ports already in the "
+"shared loan table. When the cursor would pass ``max_port``, the fallback "
+"scan walks ``port+1`` upward to ``max_port`` inclusive, stepping by "
+"``port_add_step``, and returns the first free candidate."
 msgstr ""
+"**상향 할당** – 커서는 ``port+1``에서 시작하며 포트를 내주기 *전에* ``port_add_step``만큼 전진하므로, 처음 "
+"실제로 반환되는 상향 포트는 ``port + 1 + port_add_step``입니다(기본 단계에서는 ``port+2``). 전진 단계와 "
+"폴백 스캔은 공유 대출 테이블에 이미 있는 포트를 건너뜁니다. 커서가 ``max_port``를 넘게 되면 폴백 스캔은 "
+"``port+1``에서 ``max_port``까지 ``port_add_step`` 간격으로 위쪽으로 스캔하며(``max_port`` "
+"포함), 첫 번째 빈 후보를 반환합니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:105
 #: 912831a09b8b42aeb0c92e236f001311
@@ -257,34 +262,43 @@ msgstr ""
 msgid "Additive allocation works as follows:"
 msgstr "추가 할당은 다음과 같이 작동합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:140
-#: d74d552dbf254d2980abf9e3558a87d1
+#: ../../source/Port_Allocation/Port_Allocation.rst:161
+#: af1907a6e2df43aeb60318592c44838b
 msgid ""
 "If the next additive step would exceed the maximum allowed value, the "
-"allocator scans all remaining ports in the additive direction (starting "
-"from ``port+1``, stepping by ``port_add_step``, up to but not including "
-"``max_port``). The first port that is not already in the global allocated"
-" list is returned. If none is found, additive allocation fails."
+"allocator scans all remaining ports in the additive direction (starting from "
+"``port+1``, stepping by ``port_add_step``, through ``max_port`` inclusive). "
+"It takes the first port that is not already in the shared loan table and is "
+"not below the local privilege floor as the candidate for the trial bind. If "
+"none is found, additive selection fails."
 msgstr ""
-"다음 추가 단계가 최대 허용 값을 초과하는 경우 할당자는 추가 방향으로 나머지 모든 포트를 검색합니다(``port+1``에서 "
-"시작하여 ``port_add_step`` 단위로 단계적으로 최대 ``max_port``까지). 아직 전역 할당 목록에 없는 첫 번째"
-" 포트가 반환됩니다. 아무 것도 발견되지 않으면 추가 할당이 실패합니다."
+"다음 상향 단계가 최대 허용 값을 초과하면 할당자는 상향 방향의 모든 남은 포트(``port+1``부터 "
+"``port_add_step``씩, ``max_port``까지 포함)를 검사합니다. 공유 대출 테이블에 없고 로컬 권한 하한 이상인 첫 "
+"번째 포트를 시험 바인딩 후보로 선택합니다. 찾지 못하면 추가 선택이 실패합니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:150
-#: 0d2dc5cd653c4c41a95e836579c86292
+#: ../../source/Port_Allocation/Port_Allocation.rst:170
+#: 5f47738576094ec9a526b1f2389adbc2
 msgid ""
-"Otherwise, the additive pointer is advanced by ``port_add_step``, the new"
-" port is added to the global allocated list, and the port is returned."
+"Otherwise, the additive pointer is advanced by ``port_add_step``. If the new "
+"candidate is already in the shared loan table or below the local privilege "
+"floor, it is skipped and the full-range scan above runs; otherwise it "
+"becomes the candidate for the trial bind. It is added to the loan table only "
+"after the trial bind and recheck below succeed."
 msgstr ""
-"그렇지 않으면 추가 포인터가 ``port_add_step``에 의해 전진되고 새 포트가 전역 할당 목록에 추가되고 해당 포트가 "
-"반환됩니다."
+"그렇지 않으면 상향 포인터가 ``port_add_step``만큼 전진합니다. 새 후보가 공유 대출 테이블에 있거나 로컬 권한 하한 "
+"미만이면 이를 건너뛰고 위의 전체 범위 검사를 실행합니다. 그렇지 않으면 시험 바인딩 후보가 됩니다. 아래의 시험 바인딩과 재확인이 모두 "
+"성공한 후에만 대출 테이블에 추가됩니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:155
-#: 7cdfd537ebd64acf9d36ed78a2eda535
+#: ../../source/Port_Allocation/Port_Allocation.rst:177
+#: 1e71348944cd48769459421f3cbd87df
 msgid ""
-"Subtractive allocation works symmetrically, scanning downward from "
-"``port`` to (but not including) ``min_port``."
-msgstr "빼기 할당은 대칭적으로 작동하며 ``port``에서 ``min_port``까지(포함하지 않음) 아래로 스캔합니다."
+"Subtractive allocation works symmetrically, scanning downward from ``port - "
+"port_add_step`` through ``min_port`` inclusive. It skips lent ports and "
+"ports below the local privilege floor. The main ``port`` is reserved and is "
+"not a candidate."
+msgstr ""
+"하향 할당은 대칭적으로 동작하며 ``port - port_add_step``에서 ``min_port``까지(포함) 아래쪽으로 검사합니다. "
+"대출된 포트와 로컬 권한 하한 미만의 포트를 건너뜁니다. 기본 ``port``는 예약되어 있으며 후보가 아닙니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:162
 #: 46d4bcb6738d412eaaaee4bc27a82298
@@ -296,28 +310,41 @@ msgstr "수동 모드의 pfree() 동작"
 msgid "When a port is released via ``pfree(port)``:"
 msgstr "``pfree(port)``를 통해 포트가 해제되는 경우:"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:166
-#: d7d4b8f8d0834eafba0eb115daa6c86b
-msgid "The port is removed from the global allocated list (if present)."
-msgstr "포트가 전역 할당 목록(있는 경우)에서 제거됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:168
-#: c8594530f4f4455d8b730969725309ae
-msgid "The additive pointer is **decremented** by ``port_add_step``."
-msgstr "추가 포인터는 ``port_add_step``에 의해 **감소**됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:170
-#: 03d7b1fa5b554c4a8acaab3420a02d56
-msgid "The subtractive pointer is **incremented** by ``port_add_step``."
-msgstr "빼기 포인터는 ``port_add_step``만큼 **증가**됩니다."
-
-#: ../../source/Port_Allocation/Port_Allocation.rst:173
-#: 9b7a37f1b5a34127aa1fd879f1643b99
+#: ../../source/Port_Allocation/Port_Allocation.rst:192
+#: 1ff872e9345643f39b35c87783984f2a
 msgid ""
-"These pointer adjustments occur regardless of which direction originally "
-"allocated the port. This allows freed ports to be reused in future "
-"allocations."
-msgstr "이러한 포인터 조정은 원래 포트에 할당된 방향에 관계없이 발생합니다. 이렇게 하면 해제된 포트를 향후 할당에 재사용할 수 있습니다."
+"The number is removed from the shared loan table."
+msgstr ""
+"해당 번호가 공유 대출 테이블에서 제거됩니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:193
+#: d61fc7fcd71549ccb925135afd06a7ff
+msgid ""
+"Only the cursor for the direction that lent it is adjusted; the other "
+"direction's cursor does not move. The returned number can be borrowed again "
+"in that direction."
+msgstr ""
+"대출한 방향의 커서만 조정되며 다른 방향의 커서는 움직이지 않습니다. 반환된 번호는 같은 방향에서 다시 대출될 수 있습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:196
+#: e3d2a80c69f04bbfbb0773145161b0f4
+msgid ""
+"Waiting callers are notified."
+msgstr ""
+"대기 중인 호출자에게 알립니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:198
+#: c9f457eb0494482da9d49bd9ac1e226c
+msgid ""
+"Returning the main listening port, ``0``, a number outside the range, a "
+"number that is not lent, or a number already returned and not lent again is "
+"ignored; the loan table, both cursors and the registration do not change. A "
+"returned number can be lent again, so a second ``pfree`` with the old number "
+"after that is caller misuse and can release the new loan."
+msgstr ""
+"기본 수신 포트, ``0``, 범위를 벗어난 번호, 대출되지 않은 번호, 또는 반환되었지만 다시 대출되지 않은 번호를 반환해도 "
+"무시됩니다. 대출 테이블, 두 커서, 등록은 변경되지 않습니다. 반환된 번호는 다시 대출될 수 있으므로, 그 후 예전 번호로 "
+"``pfree``를 호출하면 새 대출을 해제할 수 있으며 이는 호출자의 오용입니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:181
 #: 55451ba5c5694748a161851c3916aa93
@@ -416,15 +443,25 @@ msgid ""
 "instance ID is the previous ID + 1."
 msgstr "로그 파일이 있으면 이전 인스턴스 목록을 읽습니다. 다음 인스턴스 ID는 이전 ID + 1입니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:240
-#: d960399ac2d34c23b9c9c5a43f44e1e3
+#: ../../source/Port_Allocation/Port_Allocation.rst:269
+#: 973e92e3161c47c99b8ca59a5e95a6b6
 msgid ""
-"If the user‑supplied port falls into a band one full range around the "
-"last recorded instance — that is, between ``last.min_port - port_add_step"
-" * port_range_num - 1`` and ``last.max_port + port_add_step * "
-"port_range_num + 1`` — it is moved to the fixed value ``last.max_port + "
-"port_add_step * port_range_num + 1`` to prevent overlap."
+"On the server, every live registration is checked, not just the last row. If "
+"the user‑supplied port falls into a band one full range around a live "
+"registration — from ``entry.min_port - port_add_step * port_range_num - 1`` "
+"(inclusive) up to ``entry.max_port + port_add_step * port_range_num + 1`` "
+"(exclusive) — it is moved above that band to the fixed value "
+"``entry.max_port + port_add_step * port_range_num + 1``. This also avoids "
+"ranges that touch only at an endpoint. The final ``self.port`` is used for "
+"the new record, the reserved-port list and both allocation cursors; the "
+"originally supplied port is not retained."
 msgstr ""
+"서버에서는 마지막 행만이 아니라 모든 유효한 등록을 검사합니다. 사용자가 지정한 포트가 유효한 등록 주위의 한 범위 폭 대역 — "
+"``entry.min_port - port_add_step * port_range_num - 1``(포함)부터 "
+"``entry.max_port + port_add_step * port_range_num + 1``(제외)까지 — 에 들어가면, 그 대역 "
+"위의 고정 값 ``entry.max_port + port_add_step * port_range_num + 1``로 이동합니다. 이렇게 "
+"하면 끝점에서만 닿는 범위도 피합니다. 최종 ``self.port``는 새 등록, 예약 포트 목록, 두 할당 커서에 사용되며, 원래 "
+"지정한 포트는 유지되지 않습니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:247
 #: 706c902c60294d9cae3c7930ab6d6f0d
@@ -518,28 +555,34 @@ msgstr "공개 API 정의"
 msgid "### Server‑Side Port Allocation APIs"
 msgstr "### 서버측 포트 할당 API"
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:309
-#: 85ec983f49b54b78bf1c33036c7e03d8
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:358
+#: f7388448a78b4631a6eee8259f0f7ae3
 msgid ""
-"``palloc()`` returns an available port number. In automatic mode it "
-"returns ``0``. In manual mode it returns a concrete port from the "
-"configured range and waits 0.1 seconds per retry while the range is "
-"exhausted."
+"``palloc()`` returns an available port number. In automatic mode it returns "
+"``0``. In manual mode it returns a concrete port from the configured range "
+"and never returns the main listening port or a port already lent by this "
+"server. While every candidate is lent it waits for a valid return, "
+"rechecking after 0.1 seconds, with no fixed borrow timeout."
 msgstr ""
-"사용 가능한 포트 번호를 반환합니다. 자동 모드에서는 '0'을 반환합니다. 수동 모드에서는 구성된 범위에서 구체적인 포트를 반환하고"
-" 포트를 사용할 수 있을 때까지 무기한 재시도합니다."
+"``palloc()``은 사용 가능한 포트 번호를 반환합니다. 자동 모드에서는 ``0``을 반환합니다. 수동 모드에서는 구성된 범위에서 "
+"구체적인 포트를 반환하며 기본 수신 포트나 이 서버가 이미 대출한 포트는 절대 반환하지 않습니다. 모든 후보가 대출된 동안에는 유효한 "
+"반환을 기다리며 0.1초 후에 다시 확인합니다. 고정된 대출 시간 제한은 없습니다."
 
-#: ../../source/Port_Allocation/Port_Allocation.rst:314
-#: 92e1710e18ba42b2aa24dcf324ac2fad
-#, fuzzy
+#: ../../source/Port_Allocation/Port_Allocation.rst:365
+#: 2ce32591ad0d4763b6379235967d1189
 msgid ""
 "``pfree(port)`` releases a port previously obtained by ``palloc()``. In "
-"automatic mode it does nothing. In manual mode it removes the port from "
-"the internal allocated list and adjusts the allocation pointers."
+"automatic mode it does nothing. In manual mode a valid return removes one "
+"loan and adjusts only the cursor for its direction. Returning the main port, "
+"``0``, an out-of-range number, an unborrowed number or a number already "
+"returned is ignored. Return each concrete loan once on the same server; "
+"after the number is lent again, a second ``pfree`` with the old number would "
+"release the new loan."
 msgstr ""
-"이전에 ``palloc()``에 의해 획득된 포트를 해제합니다. 자동 모드에서는 아무 작업도 수행되지 않습니다. 수동 모드에서는 "
-"내부 할당 목록에서 포트를 제거하고 할당 포인터를 조정합니다."
+"``pfree(port)``는 이전에 ``palloc()``으로 얻은 포트를 해제합니다. 자동 모드에서는 아무 작업도 하지 않습니다. "
+"수동 모드에서는 유효한 반환이 대출 하나를 제거하고 해당 방향의 커서만 조정합니다. 기본 포트, ``0``, 범위를 벗어난 번호, "
+"대출되지 않은 번호 또는 반환된 번호를 반환해도 무시됩니다. 같은 서버에서 실제 대출마다 한 번씩 반환해야 합니다. 번호가 다시 대출된 "
+"후 예전 번호로 ``pfree``를 호출하면 새 대출을 해제하게 됩니다."
 
 #: ../../source/Port_Allocation/Port_Allocation.rst:320
 #: 094548cf71d043048e35c771006188ee
@@ -669,6 +712,456 @@ msgid ""
 msgstr ""
 "이러한 포트 할당 API를 사용하는 파일 전송 메커니즘에 대한 자세한 내용은 "
 ":doc:`../File_Transfer/File_Transfer`를 참조하세요."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:90
+#: 28554b23ad0842f8a7d2fc4496f73646
+msgid ""
+"For a manual server, ``max_clients`` must satisfy ``0 < max_clients <= "
+"port_range_num`` and ``port_add_step`` must be positive. The complete "
+"interval from ``min_port`` to ``max_port`` must stay within ``1..65535``; "
+"both endpoints are allowed. The server checks the configured range and again "
+"the range it will record after moving its base to avoid a recorded range. An "
+"invalid configuration raises ``ValueError`` during initialisation: the range "
+"is not truncated, the server does not fall back to automatic mode, and it "
+"does not write a new registration or leave its lock file behind. Existing "
+"valid registrations are not rewritten. Automatic mode is not subject to "
+"these checks."
+msgstr ""
+"수동 서버에서는 ``max_clients``가 ``0 < max_clients <= port_range_num``을 만족해야 하며 "
+"``port_add_step``은 양수여야 합니다. ``min_port``부터 ``max_port``까지의 전체 구간은 "
+"``1..65535`` 내에 있어야 하며 양 끝점도 허용됩니다. 서버는 설정된 범위를 검사하고, 기록된 범위를 피하기 위해 기준을 이동한 "
+"뒤 기록할 범위를 다시 검사합니다. 잘못된 설정은 초기화 중 ``ValueError``를 발생시킵니다. 범위는 잘리지 않고 자동 모드로 "
+"전환되지 않으며, 새 등록을 쓰거나 잠금 파일을 남기지 않습니다. 기존의 유효한 등록은 다시 쓰이지 않습니다. 자동 모드는 이 검사의 "
+"대상이 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:112
+#: 390ab43a46d7471d82f7b75bae3b176c
+msgid ""
+"**Subtractive allocation** – starts from ``port`` and moves downward by "
+"``port_add_step`` each time (first returned port: ``port - port_add_step``). "
+"Its fallback scan starts at ``port - port_add_step`` and walks down to "
+"``min_port`` inclusive, skipping lent ports. The main ``port`` itself is "
+"never lent."
+msgstr ""
+"**하향 할당** – ``port``에서 시작하여 매번 ``port_add_step``만큼 아래로 이동합니다(처음 반환되는 포트: "
+"``port - port_add_step``). 폴백 스캔은 ``port - port_add_step``에서 시작하여 "
+"``min_port``까지 아래쪽으로 스캔하며(포함), 대출된 포트를 건너뜁니다. 기본 ``port`` 자체는 절대 대출되지 않습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:120
+#: 769aa5cedc6f4bcda688e9cc7dfe143f
+msgid ""
+"On the server, both directions share one loan table and one condition. An "
+"allocation in one direction and a return or allocation in the other "
+"therefore see the same loans, and a valid return wakes waiting callers."
+msgstr ""
+"서버에서는 두 방향이 하나의 대출 테이블과 하나의 조건을 공유합니다. 한 방향의 할당과 다른 방향의 반환 또는 할당은 같은 대출 정보를 "
+"보게 되며, 유효한 반환은 대기 중인 호출자를 깨웁니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:143
+#: d01ed6a3a16f4d939154210ac308e562
+msgid ""
+"When ``palloc()`` is called in manual mode, it first tries additive "
+"allocation. If additive allocation selects a candidate, the server "
+"trial-binds it before lending it. Otherwise, it tries subtractive "
+"allocation. If neither direction yields a candidate that can be lent (all "
+"nonprivileged candidates are lent or temporarily occupied), the server waits "
+"on its instance condition and retries after 0.1 seconds; a valid return "
+"notifies the waiting callers. Only the exhausted round pays that wait; a "
+"successful ``palloc()`` returns straight away. On a client with a registered "
+"range, returning a port wakes waiting callers; external holders do not "
+"signal the client, so it also rechecks after 0.1 seconds. This is a retry "
+"interval, not a timeout for the borrow."
+msgstr ""
+"수동 모드에서 ``palloc()``이 호출되면 먼저 추가 할당을 시도합니다. 추가 할당이 후보를 선택하면 서버는 대출 전에 그 후보를 "
+"시험 바인딩합니다. 그렇지 않으면 빼기 할당을 시도합니다. 어느 방향에서도 대출할 수 있는 후보가 없으면(모든 비권한 후보가 대출 "
+"중이거나 일시적으로 사용 중) 서버는 인스턴스 조건에서 기다렸다가 0.1초 후에 다시 시도합니다. 유효한 반환은 기다리는 호출자를 "
+"깨웁니다. 이 대기는 후보가 소진된 회차에만 발생합니다. 성공한 ``palloc()``은 즉시 반환합니다. 등록된 범위가 있는 "
+"클라이언트에서는 포트 반환이 기다리는 호출자를 깨웁니다. 외부 보유자는 클라이언트에 신호하지 않으므로 클라이언트도 0.1초 후에 다시 "
+"확인합니다. 이는 재시도 간격이며 대출의 시간 제한이 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:169
+#: 32e1b52d021743cfa5970bd81440574f
+msgid ""
+"The client uses the same starting cursors, candidate order, step size and "
+"inclusive boundary fallback relative to its local base. It skips ports "
+"already lent and ports privileged on the local address, and tries a "
+"``bind()`` on ``client_host`` before lending a candidate. The probe closes; "
+"it does not reserve the port for the caller's socket."
+msgstr ""
+"클라이언트는 로컬 기준 주소에 대해 동일한 시작 커서, 후보 순서, 단계 크기 및 경계를 포함하는 폴백 스캔을 사용합니다. 이미 대출된 "
+"포트와 로컬 주소에서 권한이 필요한 포트를 건너뛰고, 후보를 대출하기 전에 ``client_host``에서 ``bind()``를 "
+"시도합니다. 프로브는 닫히며, 호출자의 소켓을 위해 해당 포트를 예약하지는 않습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:69
+#: 08544247a2ea4c448c551d31d88096dc
+msgid ""
+"``port`` – the local range base in the formulas below (e.g., 65432). On a "
+"manual server this is the preferred base from the constructor; the final "
+"``self.port`` may be moved above recorded ranges and to the local "
+"unprivileged floor before registration. A configured privileged main port "
+"may remain when recorded-range avoidance did not move it and its range "
+"already has an unprivileged data candidate. A client prefers the server's "
+"port as its base, but can register its range elsewhere without changing the "
+"remote ``client.port``."
+msgstr ""
+"- ``port`` – 아래 수식의 로컬 범위 기준입니다(예: 65432). 수동 서버에서는 생성자에서 지정한 선호 기준이며, 최종 "
+"``self.port``는 등록 전에 기록된 범위 위로, 그리고 로컬 비권한 포트 하한까지 이동될 수 있습니다. 설정된 권한 메인 포트는 "
+"기록된 범위 회피로 이동되지 않았고 해당 범위에 이미 비권한 데이터 후보가 있을 때만 유지됩니다. 클라이언트는 서버의 포트를 선호 "
+"기준으로 사용하지만 원격 ``client.port``를 변경하지 않고 범위를 다른 곳에 등록할 수도 있습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:298
+#: 24c63cd2a120467aa48f00985e16d340
+msgid ""
+"Stopping a server is terminal for its manual range. A stop with no "
+"outstanding loans removes its row; otherwise the row remains until the last "
+"outstanding loan is returned, and the main listening-port reservation does "
+"not count as a loan. A repeated stop cannot remove the row early or delete "
+"another instance's row. A client registration belongs to the control socket "
+"that obtained it. Disconnecting or replacing that socket stops new loans and "
+"removes its row immediately **only if no ports are out**. If a second client "
+"then reuses the ID, a late ``close()`` on the first client leaves the second "
+"client's row intact. When no entries remain, the log file is deleted."
+msgstr ""
+"서버를 중지하면 해당 수동 범위에 종료가 적용됩니다. 미반환 대출이 없으면 중지 시 해당 행이 제거됩니다. 그렇지 않으면 행은 마지막 "
+"미반환 대출이 반환될 때까지 남으며, 기본 수신 포트 예약은 대출로 계산되지 않습니다. 반복 중지는 행을 일찍 제거하거나 다른 인스턴스의 "
+"행을 삭제할 수 없습니다. 클라이언트 등록은 이를 얻은 제어 소켓에 속합니다. 해당 소켓을 끊거나 교체하면 새 대출이 중지되고, **대출 "
+"중인 포트가 없을 때만** 해당 행이 즉시 제거됩니다. 그 후 두 번째 클라이언트가 ID를 재사용하면 첫 번째 클라이언트에 대한 지연된 "
+"``close()``는 두 번째 클라이언트의 행을 그대로 둡니다. 남은 항목이 없으면 로그 파일이 삭제됩니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:426
+#: c43bd98e9ea44b608f8e44b50f0796a5
+msgid ""
+"After the server stops, waiting and later ``palloc()`` calls return ``None`` "
+"in both automatic and manual mode, and a stopped instance cannot restart. "
+"Outstanding manual loans can still be returned with ``pfree(port)``; the "
+"last valid return tries to remove the retained range registration. If that "
+"removal fails with an I/O error, the return itself still takes effect, the "
+"error propagates to the caller, and the original row remains. A later "
+"``stop()`` retries the removal without requiring another ``pfree``. A failed "
+"``stop()`` unregistration also propagates and leaves the row retryable; a "
+"successful retry does not raise the stale error. Deletion still matches the "
+"original record identity, and no background retry loop is started. A single "
+"control-connection disconnect is not a stop."
+msgstr ""
+"서버가 중지되면 대기 중이거나 이후의 ``palloc()`` 호출은 자동 및 수동 모드 모두에서 ``None``을 반환하며, 중지된 "
+"인스턴스는 재시작할 수 없습니다. 미반환 수동 대출은 ``pfree(port)``로 계속 반환할 수 있으며, 마지막 유효 반환은 유지된 "
+"범위 등록 제거를 시도합니다. 제거가 I/O 오류로 실패해도 반환 자체는 유효하며, 오류는 호출자에게 전파되고 원래 행은 남습니다. "
+"나중에 ``stop()``을 호출하면 다른 ``pfree`` 없이 제거를 재시도합니다. ``stop()`` 등록 해제가 실패해도 오류를 "
+"전파하고 행을 재시도 가능한 상태로 남깁니다. 재시도가 성공해도 오래된 오류는 다시 발생하지 않습니다. 제거는 계속 원래 레코드 ID로 "
+"일치시키며 백그라운드 재시도 루프는 시작하지 않습니다. 제어 연결 하나가 끊어지는 것은 중지가 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:106
+#: 86446f24345546d38e09ca68e4eea7ca
+msgid ""
+"At manual startup, after recorded-range avoidance and the complete-range "
+"check, automatic migration moves the main port to the local unprivileged "
+"floor while keeping the step size and step count. The resulting range may "
+"include privileged data candidates; ``palloc()`` skips them. A "
+"user-configured privileged main port is kept only when recorded-range "
+"avoidance did not move it and the configured range already has an "
+"unprivileged data candidate; this exception does not apply to automatically "
+"chosen bases. For example, with a floor of 1024, preferred port 800, step 1 "
+"and two range steps, the main port becomes 1024, the range is 1022–1027, and "
+"only 1026, 1027 and 1025 can be borrowed. If no complete compliant range is "
+"free, the constructor waits, releasing the registry lock between checks; it "
+"records no partial range and opens no listener while waiting. The final base "
+"is ``self.port``, not the constructor argument. An invalid configuration or "
+"an ordinary avoidance result outside ``1..65535`` still raises "
+"``ValueError``; waiting for a compliant range is not a configuration error."
+msgstr ""
+"수동 시작 시 기록된 범위 회피와 전체 범위 검사를 마친 뒤, 자동 마이그레이션은 스텝 크기와 스텝 수를 유지하면서 메인 포트를 로컬 "
+"비권한 포트 하한까지 이동합니다. 결과 범위에는 권한 데이터 후보가 포함될 수 있으며, ``palloc()``은 이를 건너뜁니다. "
+"사용자가 설정한 권한 메인 포트는 기록된 범위 회피로 이동되지 않았고 설정된 범위에 이미 비권한 데이터 후보가 있을 때만 유지됩니다. 이 "
+"예외는 자동으로 선택된 기준에는 적용되지 않습니다. 예를 들어 하한 1024, 선호 포트 800, 스텝 1, 범위 스텝 수 2이면 메인 "
+"포트는 1024, 범위는 1022–1027이 되고 1026, 1027, 1025만 빌릴 수 있습니다. 완전한 준수 빈 범위가 없으면 "
+"생성자는 기다리며, 검사 사이에 등록 잠금을 해제합니다. 기다리는 동안 부분 범위를 기록하지 않고 리스너도 열지 않습니다. 최종 기준은 "
+"``self.port``이며 생성자 인수가 아닙니다. 잘못된 구성이나 일반 회피 결과가 ``1..65535``를 벗어나면 계속 "
+"``ValueError``를 발생시킵니다. 준수 범위를 기다리는 것은 구성 오류가 아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:332
+#: 01a48963e72d43958dfd2cab61d4b781
+msgid ""
+"Startup selection for a manual server also applies the privilege-floor rule: "
+"automatic migration chooses a main port at or above the local unprivileged "
+"floor, while a configured privileged main port may remain only when "
+"recorded-range avoidance did not move it and its range already has an "
+"unprivileged data candidate. It waits without the registry lock when no "
+"complete compliant range is free. While waiting it adds no row and does not "
+"rewrite the valid registrations already on disk. The row it eventually "
+"writes uses the final ``self.port`` and range; invalid configuration or an "
+"out-of-range avoidance result still raises ``ValueError`` instead of "
+"waiting."
+msgstr ""
+"수동 서버의 시작 선택도 권한 하한 규칙을 적용합니다. 자동 마이그레이션은 로컬 비권한 포트 하한 이상의 메인 포트를 선택하며, 설정된 "
+"권한 메인 포트는 기록된 범위 회피로 이동되지 않았고 해당 범위에 이미 비권한 데이터 후보가 있을 때만 유지될 수 있습니다. 완전한 준수 "
+"빈 범위가 없으면 등록 잠금을 해제하고 기다립니다. 기다리는 동안 행을 추가하지 않고 디스크의 유효한 등록도 다시 쓰지 않습니다. "
+"최종적으로 기록하는 행은 최종 ``self.port``와 범위를 사용합니다. 잘못된 구성이나 범위를 벗어난 회피 결과는 기다리지 않고 "
+"계속 ``ValueError``를 발생시킵니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:182
+#: dde24a9642c046119330e1aeb62a45b2
+msgid ""
+"The server trial-binds the selected candidate on ``self.host`` while the "
+"loan condition is released, using the same exclusive local-binding rules as "
+"the client and without address reuse. A bind conflict skips that candidate "
+"for this call. After a successful probe the server reacquires the condition "
+"and rechecks that the instance is still running, the current privilege floor "
+"and that the number is still unloaned before recording the loan; the probe "
+"socket then closes. The call waits in the same registered range when every "
+"nonprivileged candidate is lent or occupied; it does not move the main port "
+"for temporary occupancy and does not raise ``PermissionError`` for it. If "
+"every data candidate is privileged while the server is running, the borrow "
+"raises ``PermissionError``. The registration, existing loans, main listener "
+"and existing connections stay intact; every later borrow rechecks the floor, "
+"so restoring it lets the same instance borrow again without restart or "
+"reconnect. Bare ``palloc()`` returns only the number, and the caller remains "
+"responsible for the actual bind and for returning the loan; the probe is not "
+"a reservation."
+msgstr ""
+"서버는 대출 조건을 해제한 상태에서 선택한 후보를 ``self.host``에서 시험 바인딩합니다. 클라이언트와 같은 배타적 로컬 바인딩 "
+"규칙을 사용하며 주소 재사용은 하지 않습니다. 바인딩 충돌은 이번 호출에서 해당 후보를 건너뜁니다. 시험 바인딩이 성공하면 서버는 조건을 "
+"다시 획득하고 대출을 기록하기 전에 인스턴스가 아직 실행 중인지, 현재 권한 하한, 해당 번호가 아직 대출되지 않았는지 다시 확인합니다. "
+"그런 다음 프로브 소켓이 닫힙니다. 모든 비권한 후보가 대출 중이거나 사용 중이면 호출은 같은 등록 범위에서 기다립니다. 일시적인 사용 "
+"때문에 기본 포트를 이동하지 않으며 그 이유로 ``PermissionError``를 발생시키지도 않습니다. 서버가 실행 중일 때 모든 "
+"데이터 후보가 권한 포트가 되면 대출은 ``PermissionError``를 발생시킵니다. 등록, 기존 대출, 기본 리스너, 기존 연결은 "
+"그대로 유지됩니다. 이후 대출은 매번 하한을 다시 확인하므로 하한이 복원되면 같은 인스턴스는 재시작이나 재연결 없이 다시 대출할 수 "
+"있습니다. ``palloc()`` 자체는 번호만 반환하며, 실제 바인딩과 대출 반환은 여전히 호출자 책임입니다. 프로브는 예약이 "
+"아닙니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:428
+#: 9b0dc9812b6648d889d518610b5643d2
+msgid ""
+"**Creating a bound socket for an extension**"
+msgstr ""
+"**확장용 바인딩된 소켓 만들기**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:430
+#: 06676a7c0eb840128f70038812811a29
+msgid ""
+"Prefer ``server.create_bound_socket()`` over a separate ``palloc()`` and "
+"bind. The returned IPv4 TCP socket is already bound on ``server.host``, but "
+"it is not listening or connected. In automatic mode the socket binds port "
+"``0`` and the OS chooses the port. In manual mode, if a port is taken before "
+"the actual bind, that loan is returned and another port in the same "
+"registration is tried; setup does not switch to port ``0``. Read the actual "
+"address with ``getsockname()``."
+msgstr ""
+"``palloc()``와 바인딩을 따로 호출하는 대신 ``server.create_bound_socket()``를 사용하세요. 반환된 "
+"IPv4 TCP 소켓은 이미 ``server.host``에 바인딩되어 있지만 수신 대기 중이거나 연결된 상태는 아닙니다. 자동 모드에서는 "
+"소켓이 포트 ``0``을 바인딩하고 OS가 포트를 선택합니다. 수동 모드에서 실제 바인딩 전에 포트를 빼앗기면 해당 대출을 반환하고 같은 "
+"등록 범위에서 다른 포트를 시도합니다. 설정은 포트 ``0``으로 전환하지 않습니다. 실제 주소는 ``getsockname()``으로 "
+"읽습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:451
+#: 3b8f53a57266431c9a88df28fffb0485
+msgid ""
+"Both forms close the socket and, in manual mode, return its loan exactly "
+"once. Do not call ``pfree()`` for that port, duplicate or transfer the "
+"socket's descriptor, or pass its port to a low-level file-transfer method "
+"that creates a second socket. Close any streams opened with "
+"``sock.makefile()`` as well: they can keep the socket open. A bound socket "
+"stays usable after a control connection disconnects and is not closed by "
+"`stop()`; the holder closes it, and its manual loan is returned when the "
+"socket and its last stream close. Creation raises ``RuntimeError`` if the "
+"server has stopped or stops during setup; a non-conflict bind error cleans "
+"up the socket and loan and propagates the original error."
+msgstr ""
+"두 형식 모두 소켓을 닫고 수동 모드에서는 대출을 정확히 한 번 반환합니다. 해당 포트에 ``pfree()``를 호출하거나 소켓 설명자를 "
+"복제·전송하거나, 두 번째 소켓을 만드는 저수준 파일 전송 메서드에 포트를 넘기지 마세요. ``sock.makefile()``로 연 "
+"스트림도 닫으세요. 스트림이 소켓을 열린 상태로 유지할 수 있습니다. 바인딩된 소켓은 제어 연결이 끊어진 후에도 사용할 수 있으며 "
+"`stop()`으로 닫히지 않습니다. 보유자가 닫고, 소켓과 마지막 스트림이 닫힐 때 수동 대출이 반환됩니다. 서버가 이미 중지되었거나 "
+"설정 중에 중지되면 생성이 ``RuntimeError``를 발생시킵니다. 비충돌 바인딩 오류는 소켓과 대출을 정리하고 원래 오류를 "
+"전파합니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:471
+#: e9af627de80e4fa1bbea171e21bc5b57
+msgid ""
+"If you override ``palloc()`` to supply a fixed number from your own pool "
+"without borrowing it from the server registry, PyFlow treats it as a fixed "
+"port. Your extension remains responsible for returning it to that pool; the "
+"socket does not return that number. A stopped server rejects "
+"``create_bound_socket()`` before this hook is called. The hook return and "
+"the pre-bind state are checked again; if ``stop()`` wins before the actual "
+"bind, the current candidate is cleaned up and creation raises "
+"``RuntimeError`` without binding. A stop after the bind still fails "
+"delivery, closes the socket and returns its real loan once. Internal file, "
+"public-key, resume and relay operations also consume only a real manual "
+"loan. If a fixed hook returns a number that is also held as an unrelated "
+"real loan, built-in ``pfree()`` is not called and that unrelated loan "
+"remains. When both ``palloc()`` and ``pfree()`` are overridden, the paired "
+"``pfree()`` hook still receives the original fixed number. A custom "
+"``pfree()`` that calls the base implementation is responsible for not "
+"releasing an unrelated real loan; an explicit caller port remains the "
+"caller's responsibility."
+msgstr ""
+"서버 등록에서 대출하지 않고 자체 풀의 고정 번호를 제공하도록 ``palloc()``을 재정의하면 PyFlow는 이를 고정 포트로 "
+"처리합니다. 해당 번호를 풀로 반환할 책임은 여전히 확장에 있습니다. 소켓은 그 번호를 반환하지 않습니다. 중지된 서버는 이 훅이 "
+"호출되기 전에 ``create_bound_socket()``을 거부합니다. 훅 반환과 바인딩 전 상태를 다시 확인합니다. 실제 바인딩 "
+"전에 ``stop()``이 이기면 현재 후보는 정리되고 생성은 바인딩하지 않고 ``RuntimeError``를 발생시킵니다. 바인딩 후 "
+"중지되면 전달이 실패하고 소켓을 닫고 실제 대출을 한 번 반환합니다. 파일, 공개 키, 재개, 릴레이 같은 내부 작업도 실제 수동 대출만 "
+"소비합니다. 고정 훅이 다른 실제 대출로 유지 중인 번호를 반환하면 기본 ``pfree()``는 호출되지 않으며 그 무관한 대출은 "
+"남습니다. ``palloc()``과 ``pfree()``를 모두 재정의하면 짝을 이루는 ``pfree()`` 훅은 원래 고정 번호를 "
+"받습니다. 기본 구현을 호출하는 사용자 정의 ``pfree()``는 무관한 실제 대출을 해제하지 않을 책임이 있습니다. 호출자가 명시한 "
+"포트는 호출자 책임입니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:505
+#: ../../source/Port_Allocation/Port_Allocation.rst:510
+#: 61523ee5ebde4fc689241408b5bad4d6
+#: 0f48e99337ca499baf3653337ec2b007
+msgid ""
+"``create_bound_socket()``"
+msgstr ""
+"``create_bound_socket()``"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:466
+#: e0ce36d8ddf6443aa3ff8f31bf82f487
+msgid ""
+"**Temporary listeners and their loans**"
+msgstr ""
+"**임시 리스너와 대출**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:468
+#: bc24f3b65aee4a928a4a18c50c3c2688
+msgid ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)`` "
+"reserves the listening port that its listener thread owns. Only an omitted "
+"or ``None`` port calls ``palloc()``: manual mode borrows a real loan and "
+"automatic mode binds port ``0``. Explicit ``0`` and nonzero ports never "
+"borrow or return a loan, even when the number is already borrowed by the "
+"caller; that caller remains responsible for its own loan. The returned port "
+"is the actual listening port, including an OS-assigned port and a "
+"replacement obtained by a manual reborrow in the same registration."
+msgstr ""
+"``server.create_temporary_server(handler, port=None, max_connections=1)``는 "
+"리스너 스레드가 소유하는 수신 포트를 예약합니다. ``port``를 생략하거나 ``None``을 넘길 때만 ``palloc()``을 "
+"호출합니다. 수동 모드는 실제 대출을 빌리고 자동 모드는 포트 ``0``을 바인딩합니다. 명시적 ``0``과 0이 아닌 포트는 해당 "
+"번호가 이미 호출자에게 대출되어 있더라도 대출을 빌리거나 반환하지 않습니다. 호출자는 그 대출에 계속 책임이 있습니다. 반환되는 포트는 "
+"실제 수신 포트이며, OS가 할당한 포트와 같은 등록 범위에서 수동으로 다시 빌린 대체 포트를 포함합니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:487
+#: f473fbf587184c758b555c7dcc4e5021
+msgid ""
+"A manually borrowed listener uses the exclusive local-binding rules (it does "
+"not set ``SO_REUSEADDR``) and owns its loan until the listener thread closes "
+"the socket and returns it exactly once on normal or abnormal exit. Socket "
+"creation, bind, listen or thread-start failures close the socket and return "
+"the loan still held. The listener is delivered only after its worker thread "
+"starts and successful delivery is published under the same stop state used "
+"by ``stop()``, before ``create_temporary_server`` returns; the handler is "
+"not called before publication. If ``stop()`` wins before publication, "
+"creation raises ``RuntimeError``, the worker exits, and the socket and real "
+"loan are cleaned up once. If publication wins, the listener remains with its "
+"holder even if ``stop()`` runs before creation returns, and a later "
+"``stop()`` does not close it. Setting ``stop_event`` only requests exit: "
+"join the thread and verify the port can be bound and the loan record before "
+"reusing the number. The holder stops a delivered listener with the event. An "
+"explicit caller loan remains with the caller when the listener exits. A "
+"cancelled borrow raises ``RuntimeError``; a manual permission failure "
+"propagates from ``palloc``."
+msgstr ""
+"수동으로 빌린 리스너는 배타적 로컬 바인딩 규칙을 사용하며(``SO_REUSEADDR``를 설정하지 않음), 리스너 스레드가 소켓을 닫고 "
+"정상 또는 비정상 종료 시 대출을 정확히 한 번 반환할 때까지 그 대출을 소유합니다. 소켓 생성, 바인딩, 수신, 스레드 시작 실패는 "
+"소켓을 닫고 남아 있는 대출을 반환합니다. 리스너는 작업 스레드가 시작되고 성공한 전달이 ``stop()``과 동일한 중지 상태에서 "
+"``create_temporary_server``가 반환되기 전에 게시된 경우에만 전달됩니다. 핸들러는 게시 전에 호출되지 않습니다. "
+"게시 전에 ``stop()``이 이기면 생성은 ``RuntimeError``를 발생시키고 작업 스레드는 종료되며 소켓과 실제 대출은 한 "
+"번 정리됩니다. 게시가 이기면 생성이 반환되기 전에 ``stop()``이 실행되어도 리스너는 보유자에게 남으며 이후의 "
+"``stop()``은 이를 닫지 않습니다. ``stop_event`` 설정은 종료를 요청할 뿐입니다. 스레드가 종료되고 포트를 다시 "
+"바인딩할 수 있으며 대출 기록이 갱신되었는지 확인한 후 번호를 재사용하세요. 보유자는 전달된 리스너를 이벤트로 중지합니다. 명시적 호출자 "
+"대출은 리스너 종료 후에도 호출자에게 남습니다. 취소된 대출은 ``RuntimeError``를 발생시킵니다. 수동 권한 실패는 "
+"``palloc``에서 전파됩니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:488
+#: 5fb03b4dfb134f908de6a635910d51ef
+msgid ""
+"**Temporary outbound connections and their loans**"
+msgstr ""
+"**임시 아웃바운드 연결과 대출**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:490
+#: 7e97185533344e6aa79c3765e74a0887
+msgid ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)`` follows the instance policy only when ``bind_port`` is "
+"omitted or ``None``. Manual mode calls ``palloc()`` and may wait for a "
+"usable range port; the actual bind uses the exclusive rule and reborrows in "
+"the same registration if it loses a race. Automatic mode calls ``palloc()``, "
+"receives port ``0`` and lets the OS choose the port without a manual loan. "
+"Explicit ``0`` always asks the OS, even in manual mode, and is the migration "
+"path for the old default outbound behavior. Explicit nonzero ports bind "
+"exactly that number, do not call ``palloc()`` and never reborrow, even when "
+"the number is already borrowed by the caller; the caller remains responsible "
+"for that loan."
+msgstr ""
+"``server.create_temporary_client(server_host, server_port, bind_port=None, "
+"on_data=None)``는 ``bind_port``를 생략하거나 ``None``을 넘길 때만 인스턴스 할당 정책을 따릅니다. 수동 "
+"모드는 ``palloc()``을 호출하고 사용 가능한 범위 포트를 기다릴 수 있습니다. 실제 바인딩은 배타적 규칙을 사용하며, 경쟁에서 "
+"패하면 같은 등록 범위에서 다시 빌립니다. 자동 모드는 ``palloc()``을 호출하고 포트 ``0``을 받아 수동 대출 없이 OS가 "
+"포트를 선택하게 합니다. 명시적 ``0``은 수동 모드에서도 항상 OS에 선택을 요청하며, 예전 기본 아웃바운드 동작을 유지하기 위한 "
+"마이그레이션 경로입니다. 명시적 0이 아닌 포트는 그 번호에 정확히 바인딩하고 ``palloc()``을 호출하지 않으며, 해당 번호가 "
+"이미 호출자에게 대출되어 있더라도 다시 빌리지 않습니다. 호출자는 그 대출에 계속 책임이 있습니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:517
+#: aaefa64d2a784136a3105445ba5cd1df
+msgid ""
+"A successful manual borrow belongs to the returned socket and is returned "
+"exactly once when the socket and its last ``makefile()`` stream close. EOF, "
+"a receiver error, explicit close and ``stop_event`` close the socket; an "
+"open stream can defer the return. Socket-creation, bind, connect and "
+"receiver-thread-start failures close the socket and return the loan still "
+"held. The receiver is delivered only after its worker thread starts and "
+"successful delivery is published under the same stop state used by "
+"``stop()``, before ``create_temporary_client`` returns; ``on_data`` is not "
+"called before publication. If ``stop()`` wins before publication, creation "
+"raises ``RuntimeError``, the receiver exits, and the socket and real loan "
+"are cleaned up once. If publication wins, the socket remains usable through "
+"a later ``stop()`` even if ``stop()`` runs before creation returns, and its "
+"holder controls further reads, writes and the final close. The receiver "
+"thread closes the socket on every exit, and ``stop_event`` only requests "
+"exit, so join the thread and check the loan record before reusing the "
+"number. The actual source port is the socket's ``getsockname()`` port. A "
+"manual socket rejects ``dup()``, ``detach()`` and, where available, "
+"``share()``."
+msgstr ""
+"성공한 수동 대출은 반환된 소켓에 속하며 소켓과 마지막 ``makefile()`` 스트림이 닫힐 때 정확히 한 번 반환됩니다. EOF, "
+"수신 오류, 명시적 닫기, ``stop_event``는 소켓을 닫습니다. 열린 스트림은 반환을 지연할 수 있습니다. 소켓 생성, 바인딩, "
+"연결, 수신 스레드 시작 실패는 소켓을 닫고 남아 있는 대출을 반환합니다. 수신자는 작업 스레드가 시작되고 성공한 전달이 "
+"``stop()``과 동일한 중지 상태에서 ``create_temporary_client``가 반환되기 전에 게시된 경우에만 전달됩니다. "
+"``on_data``는 게시 전에 호출되지 않습니다. 게시 전에 ``stop()``이 이기면 생성은 ``RuntimeError``를 "
+"발생시키고 수신자는 종료되며 소켓과 실제 대출은 한 번 정리됩니다. 게시가 이기면 생성이 반환되기 전에 ``stop()``이 실행되어도 "
+"소켓은 이후의 ``stop()``을 통해 계속 사용할 수 있으며 보유자가 이후 읽기, 쓰기, 최종 닫기를 제어합니다. 수신 스레드는 모든 "
+"종료 경로에서 소켓을 닫습니다. ``stop_event``는 종료를 요청할 뿐이므로 스레드가 종료될 때까지 기다리고 번호를 재사용하기 "
+"전에 대출 기록을 확인하세요. 실제 원본 포트는 소켓의 ``getsockname()`` 포트입니다. 수동 소켓은 ``dup()``, "
+"``detach()`` 및 가능한 경우 ``share()``를 거부합니다."
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:511
+#: 59fce7755ba9472f9f2583a59ee3a6e2
+msgid ""
+"**File and public-key sends use the operation loan**"
+msgstr ""
+"**파일 및 공개 키 전송은 작업 대출을 사용합니다**"
+
+#: ../../source/Port_Allocation/Port_Allocation.rst:513
+#: 46c9e2bde19b44ea9599a96cbf1e253d
+msgid ""
+"Built-in Server file, folder, multiple-file, public-key and resume sends "
+"borrow their source port with the same instance policy. A real manual borrow "
+"binds the transfer socket with the exclusive rule; when the actual bind "
+"loses a race, that loan is returned and another port in the same "
+"registration is used, not an OS-assigned port. The transfer proceeds with "
+"the actual source port, and the current loan is returned when the send "
+"operation exits. Automatic mode and fixed numbers returned by a custom "
+"``palloc()`` hook keep their previous direct-bind behavior. A fixed nonzero "
+"source port that is not a real manual loan, including one passed to "
+"low-level ``file_transfer_mode``, retains the original fallback to an "
+"OS-assigned source port on a local bind or connect conflict. Receive and "
+"relay listeners keep their separate bind and advertised-port rules."
+msgstr ""
+"서버 내장 파일, 폴더, 다중 파일, 공개 키 및 재개 전송은 같은 인스턴스 정책으로 원본 포트를 빌립니다. 실제 수동 대출은 배타적 "
+"규칙으로 전송 소켓을 바인딩합니다. 실제 바인딩이 경쟁에서 패하면 그 대출을 반환하고 OS가 할당한 포트가 아니라 같은 등록 범위의 다른 "
+"포트를 사용합니다. 전송은 실제 원본 포트로 진행되며, 전송 작업이 종료될 때 현재 대출이 반환됩니다. 자동 모드와 사용자 정의 "
+"``palloc()`` 훅이 반환하는 고정 번호는 이전의 직접 바인딩 동작을 유지합니다. 실제 수동 대출이 아닌 고정 0이 아닌 원본 "
+"포트는 저수준 ``file_transfer_mode``에 전달된 경우를 포함해 로컬 바인딩 또는 연결 충돌 시 OS 할당 포트로의 기존 "
+"폴백을 유지합니다. 수신 및 릴레이 리스너는 별도의 바인딩 및 알림 포트 규칙을 유지합니다."
 
 #~ msgid ""
 #~ "**Additive allocation** – starts from "
