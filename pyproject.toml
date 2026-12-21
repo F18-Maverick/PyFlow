@@ -52,6 +52,7 @@ PyFlow = ["crypto_api/**/*.c", "crypto_api/**/*.h"]
 "PyFlow.transfer_web.web_front" = ["templates/**/*"]
 
 [dependency-groups]
+agents = ["ruff==0.16.7", "jscpd==5.4.4"]
 dev = [
     "deep-translator>=1.11.4",
     "polib>=1.2.0",
