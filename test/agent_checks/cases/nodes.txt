@@ -22,3 +22,11 @@ test/agent_checks/cases/case_02.py::test_freeze[escape]
 test/agent_checks/cases/case_02.py::test_freeze[content]
 test/agent_checks/cases/case_02.py::test_freeze[index]
 test/agent_checks/cases/case_02.py::test_freeze[loss]
+test/agent_checks/cases/case_03.py::test_distinct_grants
+test/agent_checks/cases/case_03.py::test_withdrawal
+test/agent_checks/cases/case_03.py::test_paths[original-pkg/moved]
+test/agent_checks/cases/case_03.py::test_paths[pkg/moved-original]
+test/agent_checks/cases/case_03.py::test_modes[M-100755]
+test/agent_checks/cases/case_03.py::test_modes[T-120000]
+test/agent_checks/cases/case_03.py::test_limits
+test/agent_checks/cases/case_03.py::test_history_errors
