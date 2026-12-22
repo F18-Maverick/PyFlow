@@ -30,3 +30,13 @@ test/agent_checks/cases/case_03.py::test_modes[M-100755]
 test/agent_checks/cases/case_03.py::test_modes[T-120000]
 test/agent_checks/cases/case_03.py::test_limits
 test/agent_checks/cases/case_03.py::test_history_errors
+test/agent_checks/cases/case_04.py::test_manifests[clean]
+test/agent_checks/cases/case_04.py::test_manifests[diagnostic]
+test/agent_checks/cases/case_04.py::test_manifests[both]
+test/agent_checks/cases/case_04.py::test_manifests[project-loss]
+test/agent_checks/cases/case_04.py::test_manifests[source-loss]
+test/agent_checks/cases/case_04.py::test_manifests[double-loss]
+test/agent_checks/cases/case_04.py::test_manifests[source-change]
+test/agent_checks/cases/case_04.py::test_manifests[project-change]
+test/agent_checks/cases/case_04.py::test_missing_project_before_scan
+test/agent_checks/cases/case_04.py::test_timeout_and_retry
