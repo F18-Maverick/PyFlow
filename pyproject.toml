@@ -98,7 +98,6 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests are not public API: the guide lets internal callables go undocumented.
 "test/**" = ["D1"]
-"!PyFlow/network_api/connect_tcp.py" = ["PLR1702"]
 
 [tool.ruff.lint.pylint]
 max-nested-blocks = 3
