@@ -1,0 +1,36 @@
+rules:
+  - id: direct-send
+    languages: [python]
+    severity: WARNING
+    message: Check the approved sending entry point
+    pattern-either:
+      - pattern: $SOCKET.send(...)
+      - pattern: $SOCKET.sendall(...)
+      - pattern: send(...)
+      - pattern: sendall(...)
+  - id: allow-extra
+    languages: [python]
+    severity: WARNING
+    message: Check relaxed announcement assertions
+    pattern: _assert_receive_announcements(..., allow_extra=True, ...)
+  - id: test-skip
+    languages: [python]
+    severity: WARNING
+    message: Check skipped tests
+    pattern-either:
+      - pattern: pytest.skip(...)
+      - pattern: pytest.mark.skip
+      - pattern: pytest.mark.skip(...)
+      - pattern: pytest.mark.skipif(...)
+      - pattern: pytest.mark.xfail(...)
+      - pattern: unittest.skip(...)
+      - pattern: $CASE.skipTest(...)
+  - id: assertion-risk
+    languages: [python]
+    severity: WARNING
+    message: Review potentially vacuous assertions
+    pattern-either:
+      - pattern: assert True
+      - pattern: assert $X or True
+      - pattern: assert $X == $X
+      - pattern: assert $X is $X
