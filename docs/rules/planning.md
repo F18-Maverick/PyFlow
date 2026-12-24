@@ -50,3 +50,46 @@
 用提交号或可取回、可核对的文档版本定位材料，不能只靠聊天摘要、工作区、临时目录或 stash 序号。
 规划和审查侧共用这份批准记录。返回旧会话先确认最新有效版本，再读上次放行点至候选的差异、累计影响和证据。
 修订契约须明确取代的决定、受影响的已审原子及路径、必须重跑的检查。替代关系不明则暂停，不能沿用旧对话授权。
+
+**结构化交接（F01，`schema` 为整数 1）**　使用[交接检查器](../../test/agent_checks/handoff.py)这一版格式时，
+在本卡附一份 JSON，字段从同一份人类批准记录和已批计划摘取。下例沿用 [F01-T 样本](../../test/agent_checks/cases/case_01.py)
+中的模拟原子 A，标识和截止时间仅供演示。实际交接须能取回原文，示例不授予执行权限。
+
+```json
+{
+  "schema": 1,
+  "approval": {
+    "record": "grant", "scope": "A", "stop": "after A", "expires": 2051222400
+  },
+  "versions": {
+    "requirements": "approved scope", "plan": "1", "rules": "2", "inputs": "3", "tools": "4"
+  },
+  "base": {"start": "start", "parent": "parent"},
+  "atom": {
+    "id": "A", "type": "test", "files": {"conftest.py": ["*"]},
+    "budget": 20, "paths": ["A1"]
+  },
+  "verification": {
+    "nodes": [], "reason": "tool only", "timeout": 120, "evidence": "trial",
+    "counterexamples": ["wrong tool"], "observations": ["zero execution"]
+  },
+  "history": {"approvals": ["grant"], "pending": [], "repairs": 0, "rulings": []}
+}
+```
+
+- `approval.record` 引用 `history.approvals` 中的批准记录。`scope` 必须等于当前 `atom.id`，到 `stop` 即停。
+  `expires` 为未来的 Unix 时间戳（整数秒）。`pending` 必须为空，`repairs` 记非负整数返修次数，`rulings` 列裁决引用。
+- `versions` 定位需求、计划、规则、验收输入和工具。轻量任务用 `confirmed_scope` 引用已确认的范围和验证要求，
+  替换 `requirements`，其余字段照填。`base.start` 和 `base.parent` 分别定位任务起点和上次已审父提交。
+- `atom.files` 按仓库内规范相对路径逐文件列非空符号清单。整文件授权只写 `["*"]`。
+  `budget` 是增删合计行数上限（正整数），`paths` 至少列一个需求路径编号。
+- `verification.nodes` 列完整业务测试节点，有节点时 `reason` 填 `""`，无节点时须填已批的具体理由。
+  `test/agent_checks/cases/case_01.py::test_validate[approved]` 仅示范参数化节点写法，边界测试不能替代业务测试。
+  反例和观察点各至少一条，`timeout` 用正整数秒，`evidence` 指向快照外的证据位置。
+
+审查侧从原始批准材料独立核定派发记录 `job`、卡片原始字节的 `sha256`、`versions`、`base` 和当前编号 `atom`，
+作为检查器的 `approved` 输入。执行侧收到的 `job` 必须与派发记录一致，不能从候选反推批准依据。
+样本的自检派发用 `role="child"`、`action="self"`、`run="trial"`、`previous=[]`。
+`repo`、`card`、`output` 用规范绝对路径，分别指向现有仓库目录、仓库外的 JSON 文件和仓库外的输出目录。
+缺批准、缺字段（含时限）、无节点又无理由、过期、未决、路径越界或材料不一致时，标记 `BLOCKED`，
+列明原因并停止，不执行受审代码。`OK` 仅表示本笔交接校验通过，不改变现行审批和提交规则。

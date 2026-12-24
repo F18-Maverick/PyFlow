@@ -87,9 +87,10 @@ Run the checks that CI runs before you push:
 
 For agent reviews, follow the `Ruff comparison procedure
 <../docs/rules/acceptance.md#ruff-plr1702>`_ on both snapshots.
-PLR1702 flags blocks deeper than three levels only in
-``PyFlow/network_api/connect_tcp.py``. Review changed paths in context, including
-mixed statement and expression nesting under D4. Existing diagnostics do not
+PLR1702 flags control blocks nested more than three levels deep in all Python
+files, including tests, tools and scripts. Review each changed path in context
+under D4, counting statements and expressions together even when Ruff is silent.
+List existing findings exposed by the wider scope separately. Existing diagnostics do not
 set a quota. CI currently runs Ruff through its own action and allows the lint
 step to fail. Its version and results can differ from the local locked run.
 

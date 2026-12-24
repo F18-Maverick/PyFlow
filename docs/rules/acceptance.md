@@ -160,22 +160,35 @@ git archive "$REV" | tar -xf - -C "$work/test-src"
 )
 ```
 
-比较节点身份、跳过情况和实际断言结果，仅收集不证明通过。结构变化另按[混合嵌套试点](implementation.md#d4-混合嵌套试点)逐路径核对。
+比较节点身份、跳过情况和实际断言结果，仅收集不证明通过。全仓 Python 结构变化另按[混合嵌套规则](implementation.md#d4-混合嵌套)逐路径核对。
 
 ### Ruff PLR1702
 
-涉及 Python 结构变化时，按上节取证要求在基线和候选分别运行以下命令。两侧用相同的锁定版本，禁止用命令行额外开启预览或选规则来掩盖配置缺失。
+涉及 Python 结构或本规则配置变化时，按上节取证要求在基线和候选分别运行以下命令。两侧用相同的锁定版本，禁止用命令行额外开启预览或选规则来掩盖配置缺失。
+将 `--show-files` 结果逐项对照两侧各自的[全仓 Python 清单](implementation.md#d4-混合嵌套)。按目录逐个指定代表文件 `FILE`，每次用不同编号 `N` 保存设置。
 
 ```bash
 static_check ruff-version "$bin/ruff" --version
-static_check ruff-settings "$bin/ruff" check --show-settings PyFlow/network_api/connect_tcp.py
+static_check ruff-files "$bin/ruff" check --no-cache --show-files .
+static_check "ruff-settings-${N:?}" "$bin/ruff" check --show-settings "${FILE:?}"
 static_check ruff-scan "$bin/ruff" check --no-cache --output-format json .
 ```
 
-分别保存输出和退出码。检查 lint 显式预览、试点规则启用及上限 3，按文件、规则和行列对照诊断。
-退出 1 时逐项核对命中。解析失败、规则缺失、试点外出现该诊断或其他规则未经授权变化均不得放行。
-在同配置临时副本验证试点四层块命中、三层块及试点外同构代码不命中。存量提示不设数量上限，未变路径不因深度单独阻塞。
-诊断可能落在旧块开头。展开整条路径按 [D4](implementation.md#d4-混合嵌套试点)复核，新增 `if → for → f(g(x))` 即使无提示也须提审。
+分别保存输出和退出码。核对 lint 显式预览、PLR1702 选择、嵌套上限 3 及 `test/**` 的 D1 例外。
+退出 1 时按相对路径、规则、起止行列和消息逐项核对诊断。漏扫、解析失败、缺规则或工具出错记未完成，未经批准改动其他配置或规则则拒绝。
+
+PLR1702 适用于全仓 Python，包括产品、测试、检查器、文档脚本、根目录和新增目录。
+在隔离副本的 `PyFlow/network_api/connect_tcp.py` 和各目录代表文件中分别放入三层控制块、四层控制块和混合调用样本。
+各文件的三层块均不得触发 PLR1702，四层块均须触发。混合调用另按 D4 判断。
+
+正式复核用同一获批配置扫描两份源码，候选配置另验，不得覆盖检查依据。
+范围扩大后显现的存量提示单列，不设数量上限。未变或减浅路径不因深度单独阻塞。
+诊断可能落在旧块开头。展开整条路径按 [D4](implementation.md#d4-混合嵌套)复核，新增 `if → for → f(g(x))` 即使无提示也须提审。
+
+**历史基线取证**　R01 放行后全仓人工 D4 即生效。R02 前按旧配置验收，同时在隔离副本验证新配置。
+复核 R02 时固定同一份源码和上述样本，仅删除 `"!PyFlow/network_api/connect_tcp.py" = ["PLR1702"]`，对照两版结果。
+旧配置仅 `PyFlow/network_api/connect_tcp.py` 的四层块命中，其他文件同构代码不命中。未经批准扩大提示范围则退回。
+新配置按上述全仓判据核对。三层块在两版均不得命中。原文件和其他规则诊断须不变，增量只能是原文件外的 PLR1702。
 
 ## 总体报告
 
